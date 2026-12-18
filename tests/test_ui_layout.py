@@ -71,16 +71,32 @@ class UiLayoutRegressionTests(unittest.TestCase):
         self.assertIn("self.session_table.itemSelectionChanged.connect(self.update_selected_session_graph)", performance)
         self.assertIn("def update_selected_session_graph", MAIN_SOURCE)
 
-    def test_system_security_page_contains_integrity_drivers_and_clamav(self):
+    def test_system_security_dashboard_explains_scan_stages_and_safe_repairs(self):
         page = method_source("_make_health")
-        self.assertIn('tabs.addTab(integrity_tab, "Integrity")', page)
-        self.assertIn('tabs.addTab(self._make_driver_page(), "GPU drivers")', page)
-        self.assertIn('tabs.addTab(clamav_tab, "ClamAV")', page)
-        self.assertIn("self.clamav_scan_btn.clicked.connect(self.start_clamav_scan)", page)
-        refresh = method_source("refresh_clamav_status")
-        self.assertIn("self.clamav_last_result", refresh)
-        self.assertIn("self.clamav_status.setText(message)", refresh)
-        self.assertIn("self.full_system_check", page)
+        for expected in (
+            'self.health_scan_btn.clicked.connect(self.run_health_scan)',
+            "self.health_check_widgets",
+            'tabs.addTab(integrity_tab, "System scan")',
+            "self.repair_all_btn.clicked.connect(self.repair_all_safe_issues)",
+            "self.system_scan_text.setVisible(False)",
+            'tabs.addTab(self._make_driver_page(), "GPU drivers")',
+            'tabs.addTab(clamav_tab, "ClamAV")',
+        ):
+            with self.subTest(expected=expected):
+                self.assertIn(expected, page)
+        finish = method_source("_health_scan_finished")
+        self.assertIn("report.get(\"findings\", [])", finish)
+        self.assertIn("report.get(\"repairable_packages\", [])", finish)
+        self.assertNotIn("Recent boot error lines", MAIN_SOURCE)
+        action = method_source("repair_all_safe_issues")
+        self.assertIn("health_checks.repair_packages_command", action)
+        self.assertIn("QMessageBox.warning", action)
+
+    def test_grouped_nvidia_warning_is_not_repaired_automatically(self):
+        module = (ROOT / "health_checks.py").read_text(encoding="utf-8")
+        self.assertIn("__nv_drm_handle_flip_event", module)
+        self.assertIn('"repairable": False', module)
+        self.assertIn("diagnostic_count", module)
 
     def test_optimization_is_explicit_and_per_game(self):
         page = method_source("_make_hardware_profiles")
