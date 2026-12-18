@@ -11,6 +11,7 @@ class GameLogoTests(unittest.TestCase):
         self.assertIn("A&amp;B &lt;TEST&gt;", svg)
         self.assertIn('id="holo"', svg)
         self.assertIn("Shield", game_logos.EMBLEMS)
+        self.assertNotIn("<rect", svg)
 
     def test_logo_is_saved_per_appid(self):
         with tempfile.TemporaryDirectory() as folder:
