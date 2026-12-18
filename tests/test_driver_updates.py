@@ -1,6 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import driver_updates
 
@@ -12,6 +13,42 @@ class DriverUpdateTests(unittest.TestCase):
         )
         self.assertEqual(result["nvidia-utils"], "590.10-1 → 590.12-1")
         self.assertEqual(result["mesa"], "25.0-1 → 25.1-1")
+
+    def test_reports_current_only_after_fresh_package_check(self):
+        gpu = {
+            "vendor": "NVIDIA", "name": "NVIDIA GPU", "pci_id": "0000:01:00.0",
+            "kernel_driver": "nvidia",
+        }
+        installed = {"nvidia-utils": "590.10-1"}
+        with patch.object(driver_updates, "detect_gpus", return_value=[gpu]), \
+             patch.object(driver_updates, "installed_packages", return_value=installed), \
+             patch.object(driver_updates, "pending_updates", return_value={
+                 "updates": {}, "source": "checkupdates", "fresh": True, "error": ""
+             }):
+            result = driver_updates.check_driver_updates()
+            self.assertEqual(result["devices"][0]["status"], "current")
+        with patch.object(driver_updates, "detect_gpus", return_value=[gpu]), \
+             patch.object(driver_updates, "installed_packages", return_value=installed), \
+             patch.object(driver_updates, "pending_updates", return_value={
+                 "updates": {}, "source": "pacman sync database", "fresh": False, "error": "stale"
+             }):
+            result = driver_updates.check_driver_updates()
+            self.assertEqual(result["devices"][0]["status"], "unknown")
+
+    def test_reports_matching_vendor_package_update(self):
+        gpu = {
+            "vendor": "AMD", "name": "AMD GPU", "pci_id": "0000:03:00.0",
+            "kernel_driver": "amdgpu",
+        }
+        with patch.object(driver_updates, "detect_gpus", return_value=[gpu]), \
+             patch.object(driver_updates, "installed_packages", return_value={"mesa": "25.0-1"}), \
+             patch.object(driver_updates, "pending_updates", return_value={
+                 "updates": {"mesa": "25.0-1 → 25.1-1"}, "source": "checkupdates",
+                 "fresh": True, "error": ""
+             }):
+            result = driver_updates.check_driver_updates()
+            self.assertEqual(result["devices"][0]["status"], "update")
+            self.assertIn("mesa", result["devices"][0]["updates"])
 
     def test_detects_nvidia_and_amd_from_pci_sysfs(self):
         with tempfile.TemporaryDirectory() as folder:
