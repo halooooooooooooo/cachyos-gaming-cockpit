@@ -10,7 +10,8 @@
 - Added background MangoHud CSV session summaries for average FPS, 1% and 0.1% lows, min/max FPS, average and p99 frametime, GPU / CPU load and temperatures, GPU power, VRAM, RAM and available clock data. Missing metrics remain blank; original captures stay local.
 - Added configurable Gaming and Quiet power profiles through power-profiles-daemon, with previous-state restoration. Automatic gaming power switching is off by default and can be enabled separately.
 - Added NVIDIA / AMD PCI detection and a GPU Driver Center. Fresh package checks use pacman-contrib checkupdates; green CURRENT status appears only when a fresh check found no pending updates for identified vendor packages. Updates are never silently installed.
-- Added dedicated command-center pages, a scrollable sidebar and a live game-session indicator on Overview.
+- Added dedicated command-center pages, a scrollable sidebar, live game-session status and a local Cockpit Briefing that summarizes the latest recorded session.
+- Expanded the theme collection with Cyberpunk, Emerald Pulse, Crimson Core and Obsidian; elevated hero panels and cards with layered shadows, stronger gradients and blue-violet glow.
 - Expanded MangoHud metric persistence with SQLite schema migrations that preserve previously recorded performance history.
 
 ## What's included from v0.4.1
@@ -19,7 +20,7 @@
 - Opt-in, per-game MangoHud CSV capture for FPS, 1% lows, frametimes, GPU load, VRAM and temperatures. Summaries are stored in a local SQLite database; online uploads are disabled.
 - Conservative per-game bottleneck indicators and suggestions derived from real MangoHud samples. They are heuristics, not hardware diagnoses or automatic graphics-setting changes.
 - Versioned plugin API (v1) for additional Python pages from ~/.local/share/cachyos-gaming-cockpit/plugins; plugins can be added or removed without rebuilding the core application.
-- Five persistent themes: Midnight Glass, Aurora, Violet Haze, Ember and Arctic.
+- Five persistent themes from v0.4.1: Midnight Glass, Aurora, Violet Haze, Ember and Arctic.
 - Frosted-acrylic inspired translucent panels, rounded borders, soft shadows, refined hover states and clear active navigation. Qt Widgets does not provide true backdrop blur for ordinary widgets; this is a translucent acrylic-style treatment, not compositor blur.
 - Expanded Steam library with collection metrics, search, A–Z/recently-installed sorting, favorites, and filters for saved profiles, custom Proton and AION 2.
 - New System Health & Tuning page with read-only package manifest checks, package database checks, recent boot journal errors, filesystem capacity and root filesystem type.
@@ -36,7 +37,7 @@ AUR installs require Shelly. The app uses the user's interactive Shelly workflow
 
 ## Appearance tokens
 
-Theme palettes and shared UI tokens are in `main.py` (`UI_TOKENS`, `apply_theme()` and `STYLE`). Edit `background`, `panel`, `accent`, `blue`, and `purple` for colors; `glass_alpha` for panel opacity; `main_radius` / `inner_radius` for corner radius; and `shadow_blur` / `shadow_alpha` for elevation. Qt Widgets does not expose native backdrop blur for ordinary child widgets, so the frosted effect uses translucent panels, borders and shadows rather than compositor blur.
+Theme palettes and shared UI tokens are in `main.py` (`UI_TOKENS`, `apply_theme()` and `STYLE`). Edit `background`, `panel`, `accent`, `blue`, and `purple` for colors; `glass_alpha` for panel opacity; `main_radius` / `inner_radius` for corner radius; and `shadow_blur` / `shadow_alpha` for elevation. Qt Widgets does not expose native backdrop blur for ordinary child widgets, so the frosted effect uses translucent panels, layered gradients and shadows rather than compositor blur.
 
 ## Requirements
 
