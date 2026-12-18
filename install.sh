@@ -22,6 +22,14 @@ install -m 0644 \
   "$SCRIPT_DIR/system_tools.py" \
   "$SCRIPT_DIR/tool_catalog.py" \
   "$SCRIPT_DIR/health_checks.py" \
+  "$SCRIPT_DIR/artwork.py" \
+  "$SCRIPT_DIR/performance.py" \
+  "$SCRIPT_DIR/plugin_api.py" \
+  "$SCRIPT_DIR/plugin_manager.py" \
+  "$SCRIPT_DIR/game_sessions.py" \
+  "$SCRIPT_DIR/hardware_profiles.py" \
+  "$SCRIPT_DIR/driver_updates.py" \
+  "$SCRIPT_DIR/security_scanner.py" \
   "$SCRIPT_DIR/LICENSE" \
   "$APP_DIR/"
 
@@ -56,6 +64,6 @@ if command -v gtk-update-icon-cache >/dev/null 2>&1; then
 fi
 
 echo
-echo "CachyOS Gaming Cockpit v0.3.0 installed."
+echo "CachyOS Gaming Cockpit v0.6.1 installed."
 echo "Launch it from KDE or run: $BIN_DIR/cachyos-gaming-cockpit"
 echo "Existing profiles in ~/.config/cachyos-gaming-cockpit/ were not modified."

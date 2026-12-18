@@ -1,0 +1,35 @@
+name: v0.5.0 build
+
+on:
+  push:
+    branches: [v0.5.0]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile application modules
+        run: |
+          python -m py_compile main.py steam.py profiles.py vdf.py system_tools.py tool_catalog.py health_checks.py artwork.py performance.py plugin_api.py plugin_manager.py game_sessions.py hardware_profiles.py driver_updates.py game_logos.py
+      - name: Run tests
+        run: python -m unittest discover -s tests -v
+      - name: Build source archive
+        run: |
+          mkdir -p dist
+          git archive --format=zip --prefix=cachyos-gaming-cockpit-v0.5.0/ HEAD > dist/cachyos-gaming-cockpit-v0.5.0.zip
+      - name: Upload build
+        uses: actions/upload-artifact@v4
+        with:
+          name: cachyos-gaming-cockpit-v0.5.0
+          path: dist/cachyos-gaming-cockpit-v0.5.0.zip
+          if-no-files-found: error
