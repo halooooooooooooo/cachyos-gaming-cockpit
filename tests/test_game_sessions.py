@@ -32,6 +32,29 @@ class SessionTrackingTests(unittest.TestCase):
             installed = SimpleNamespace(appid="123", name="Installed Game", path=Path("/games/Installed"))
             self.assertIsNone(game_sessions.detect_running_game([installed], root))
 
+    def test_session_imports_mangohud_metrics_and_links_them_to_game(self):
+        import csv
+        from performance import game_log_dir
+
+        with tempfile.TemporaryDirectory() as folder:
+            game = SimpleNamespace(appid="321", name="Capture Test", path=Path("/games/Capture"))
+            session_id, baseline = game_sessions.start_session(game, [200], folder, now=1000)
+            log_dir = game_log_dir("321", folder)
+            log_dir.mkdir(parents=True, exist_ok=True)
+            capture = log_dir / "game.csv"
+            with capture.open("w", newline="", encoding="utf-8") as handle:
+                writer = csv.writer(handle)
+                writer.writerow(["fps", "frametime", "gpu_load", "cpu_load", "gpu_temp", "gpu_power", "vram", "ram"])
+                for index in range(20):
+                    writer.writerow([60 + index, 16.7, 95, 40, 70, 180, 5000, 12000])
+            saved = game_sessions.finish_session(session_id, baseline, folder, now=1300)
+            self.assertEqual(saved["duration_seconds"], 300)
+            self.assertEqual(saved["capture_status"], "MangoHud metrics captured")
+            self.assertAlmostEqual(saved["avg_fps"], 69.5)
+            self.assertAlmostEqual(saved["one_percent_low"], 60)
+            self.assertEqual(saved["samples"], 20)
+            self.assertEqual(saved["capture_file"], str(capture))
+
     def test_session_persists_duration_and_explicit_missing_capture(self):
         with tempfile.TemporaryDirectory() as folder:
             game = SimpleNamespace(appid="123", name="Example", path=Path("/games/Example"))
