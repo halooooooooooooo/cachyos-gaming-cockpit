@@ -1,6 +1,14 @@
 # CachyOS Gaming Cockpit
 
-**Version 0.6.0** — a local-first gaming control center for CachyOS / Arch Linux and KDE Plasma.
+**Version 0.6.1** — a local-first gaming control center for CachyOS / Arch Linux and KDE Plasma.
+
+## What's new in v0.6.1
+
+- Rebuilt System & Security around a simple Scan → Findings → Safe repairs workflow. Four visible scan stages show package-file verification, pacman database consistency, current-boot kernel / GPU warnings and root storage.
+- Replaced the raw journal “boot error line count” with kernel-event classification. NVIDIA DRM flip-event stack traces are grouped into one readable display-pipeline warning; repeated log lines are no longer counted as separate errors. Btrfs, NVMe I/O, NVIDIA Xid and kernel faults receive separate categories.
+- Added a single “Fix all repairable issues” action for exact package names flagged by the latest `pacman -Qkk` result. It opens a visible terminal, requests confirmation and reinstalls only those package files. Kernel / GPU, package database and filesystem findings remain diagnostic-only; the app does not blindly replace drivers or run filesystem repair.
+- Collapsed raw command output under “Show technical details” so normal users see the scan stages and concise findings first.
+- Added high-contrast clean / warning / critical scan cards, an elevated diagnostic hero, severity-accented finding cards and a distinct safe-repair panel.
 
 ## What's new in v0.6.0
 
@@ -8,7 +16,7 @@
 - Rebuilt the overview and game library with a more focused dark-glass layout, clearer spacing, smaller live-status surfaces and one per-game launch editor in the Library.
 - Game artwork now resolves locally from a Steam icon cache, matching Linux desktop-entry icon, or embedded Windows executable icon. If no native icon is found, the artwork stays empty. The app no longer generates user-authored logos or fetches generic artwork from the internet.
 - Combined session history and analysis into Performance. Opt-in MangoHud logging samples at 100 ms; selecting a game session plots actual captured frametime samples with 60 FPS / 30 FPS reference lines, and exposes average / p95 readings and the full session detail inspector. The graph is explicitly a MangoHud log-sample timeline, not a fabricated per-frame trace.
-- Replaced package presence checks with read-only `pacman -Qkk` checks for missing files and detectable size / checksum / metadata mismatches. Gaming-stack and full-system scans run in the background. The repair flow only offers package reinstall for packages with reported warnings; this is not filesystem repair and never runs fsck.
+- Replaced package presence checks with read-only `pacman -Qkk` checks for missing files and detectable size / checksum / metadata mismatches. Gaming-stack and full-system scans run in the background. The repair button reinstalls only package names flagged by the latest package-integrity scan after a confirmation prompt. Kernel / GPU and filesystem findings are diagnostic-only; this is not filesystem repair and never runs fsck.
 - Added an optional ClamAV tab under System & Security. If `clamscan` is missing, the user is asked whether to install `clamav`. The user chooses the folder, watches live scan output and receives a clean / detection / error result. It does not remove, move or quarantine files. Missing virus definitions trigger an explicit offer to run `freshclam`.
 - Added a focused Optimization Center with one-click, per-game GameMode recommendation and reversible Gaming / Quiet power profiles. Every Steam launch modification requires confirmation, checks Steam is closed and creates a timestamped backup.
 - Driver checks remain under System & Security; scheduled fresh checks can be disabled, and updates are never installed in the background.
@@ -33,7 +41,7 @@
 - Five persistent themes from v0.4.1: Midnight Glass, Aurora, Violet Haze, Ember and Arctic.
 - Frosted-acrylic inspired translucent panels, rounded borders, soft shadows, refined hover states and clear active navigation. Qt Widgets does not provide true backdrop blur for ordinary widgets; this is a translucent acrylic-style treatment, not compositor blur.
 - Expanded Steam library with collection metrics, search, A–Z/recently-installed sorting, favorites, and filters for saved profiles, custom Proton and AION 2.
-- System & Security combines read-only package integrity checks, recent boot journal errors, filesystem capacity, GPU driver status and optional on-demand ClamAV scans.
+- System & Security combines package integrity and database checks, grouped kernel / driver warnings, filesystem capacity, GPU driver status and optional on-demand ClamAV scans. Findings are presented in plain language; raw command output is collapsed under technical details.
 - Optional full installed-package manifest scan; it may take several minutes and runs in the background.
 - Selective reinstall for packages reported with missing package-managed files. The app opens a visible terminal for `sudo pacman -S`; the user reviews and confirms the transaction.
 - `pacman -Qkk` detects missing or altered package-managed files; it is not a complete filesystem corruption detector and cannot verify unowned files. The Cockpit never runs `fsck` on mounted filesystems. Actual filesystem repair must be performed offline from recovery/live media with the correct filesystem-specific tool.
