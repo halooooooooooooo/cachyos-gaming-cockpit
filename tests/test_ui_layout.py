@@ -62,6 +62,33 @@ class UiLayoutRegressionTests(unittest.TestCase):
             with self.subTest(handler=handler):
                 self.assertIn(handler, library)
 
+    def test_command_center_pages_keep_their_actions(self):
+        composer = method_source("_make_composer")
+        for handler in (
+            "self.generate_composer_options",
+            "self.copy_composer_options",
+            "self.save_composer_options",
+            "self.apply_composer_options",
+        ):
+            with self.subTest(handler=handler):
+                self.assertIn(handler, composer)
+
+        logos = method_source("_make_logo_studio")
+        for handler in (
+            "self.generate_logo_preview",
+            "self.save_game_logo",
+            "self.import_game_logo",
+            "self.export_game_logo_svg",
+            "self.export_game_logo_png",
+        ):
+            with self.subTest(handler=handler):
+                self.assertIn(handler, logos)
+
+        drivers = method_source("_make_driver_page")
+        self.assertIn("self.driver_auto_check.toggled.connect(self.set_auto_driver_checks)", drivers)
+        sessions = method_source("_make_sessions")
+        self.assertIn("self.session_table = QTableWidget(0, 15)", sessions)
+
     def test_theme_tokens_are_declared(self):
         for token in (
             '"background"', '"panel"', '"accent"', '"blue"', '"purple"',
