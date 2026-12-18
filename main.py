@@ -1493,7 +1493,6 @@ class MainWindow(QMainWindow):
         history_layout.addWidget(graph_card)
         layout.addWidget(history)
         self.refresh_session_history()
-        self.refresh_diagnostics()
         return page
 
     def _make_health(self):
