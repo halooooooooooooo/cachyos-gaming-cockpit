@@ -323,6 +323,14 @@ def build_scan_report(integrity: dict, snapshot: dict) -> dict:
     disk_percent = _root_disk_percent(disk_output)
     if disk_percent is None or disk_rc != 0:
         storage_status = "unknown"
+        findings.append({
+            "id": "storage-check",
+            "severity": "warning",
+            "category": "Storage",
+            "title": "Storage capacity could not be checked",
+            "summary": "The disk-space command did not return a reliable root filesystem usage result.",
+            "repairable": False,
+        })
     elif disk_percent >= 95:
         storage_status = "critical"
         findings.append({
@@ -349,6 +357,15 @@ def build_scan_report(integrity: dict, snapshot: dict) -> dict:
     package_status = "warning" if package_warnings else ("clean" if package_ok else "unknown")
     database_status = "clean" if db_clean else "error"
     kernel_status = "warning" if kernel_events else ("clean" if kernel_rc == 0 else "unknown")
+    if kernel_rc != 0:
+        findings.append({
+            "id": "kernel-journal-check",
+            "severity": "warning",
+            "category": "Kernel",
+            "title": "Kernel journal could not be checked",
+            "summary": "The current-boot kernel journal did not return a reliable result. No clean bill of health is assumed.",
+            "repairable": False,
+        })
     repairable_packages = sorted({
         str(package) for package in package_warnings
         if package in set(integrity.get("checked", []))
@@ -359,7 +376,7 @@ def build_scan_report(integrity: dict, snapshot: dict) -> dict:
     diagnostic_findings = [item for item in findings if not item.get("repairable")]
 
     if findings:
-        headline = f"{len(findings)} item(s) need attention"
+        headline = f"{len(findings)} item needs attention" if len(findings) == 1 else f"{len(findings)} items need attention"
     else:
         headline = "System checks look good"
     return {
@@ -377,7 +394,11 @@ def build_scan_report(integrity: dict, snapshot: dict) -> dict:
             },
             "storage": {
                 "status": storage_status,
-                "detail": f"Root filesystem usage {disk_percent}%" if disk_percent is not None else "Usage unavailable",
+                "detail": (
+                    f"{results.get('Root filesystem type', (0, 'Unknown filesystem'))[1].split()[0].upper()} · {disk_percent}% used"
+                    if disk_percent is not None
+                    else "Usage unavailable"
+                ),
                 "percent": disk_percent,
             },
         },
