@@ -1026,6 +1026,9 @@ class MainWindow(QMainWindow):
         self.composer_output.setPlaceholderText("Choose a game, enable options, then generate your command…")
         self.composer_output.setMinimumHeight(145)
         output_layout.addWidget(self.composer_output)
+        self.composer_status = QLabel("Select options, generate a command, then review before saving or applying.")
+        self.composer_status.setObjectName("muted")
+        output_layout.addWidget(self.composer_status)
         actions = QGridLayout()
         generate = QPushButton("Generate command")
         generate.setObjectName("primary")
@@ -1169,16 +1172,21 @@ class MainWindow(QMainWindow):
 
         history_card, history_layout = self._card(layout)
         self._section_header(history_layout, "PLAYTIME HISTORY", "FPS and sensor metrics are left blank when no MangoHud CSV exists")
-        self.session_table = QTableWidget(0, 8)
-        self.session_table.setHorizontalHeaderLabels(["GAME", "STARTED", "PLAY TIME", "AVG FPS", "1% LOW", "AVG FRAME", "GPU TEMP", "CAPTURE"])
+        self.session_table = QTableWidget(0, 15)
+        self.session_table.setHorizontalHeaderLabels([
+            "GAME", "STARTED", "PLAY TIME", "AVG FPS", "1% LOW", "0.1% LOW",
+            "AVG FRAME", "P99 FRAME", "GPU LOAD", "CPU LOAD", "GPU TEMP",
+            "CPU TEMP", "GPU POWER", "PEAK VRAM", "CAPTURE",
+        ])
         self.session_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
-        self.session_table.horizontalHeader().setSectionResizeMode(7, QHeaderView.Stretch)
-        for column in range(1, 7):
+        self.session_table.horizontalHeader().setSectionResizeMode(14, QHeaderView.Stretch)
+        for column in range(1, 14):
             self.session_table.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeToContents)
+        self.session_table.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.session_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.session_table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.session_table.verticalHeader().setVisible(False)
-        self.session_table.setMinimumHeight(280)
+        self.session_table.setMinimumHeight(320)
         history_layout.addWidget(self.session_table)
         actions = QHBoxLayout()
         refresh = QPushButton("Refresh history")
@@ -1610,24 +1618,33 @@ class MainWindow(QMainWindow):
         self._apply_composer_values()
         self.generate_launch_options()
         self.composer_output.setPlainText(self.launch_editor.toPlainText())
+        self.composer_status.setText("Command generated. Edit the output if needed; Steam has not been changed.")
 
     def copy_composer_options(self):
+        if not self.composer_output.toPlainText().strip():
+            self.generate_composer_options()
         QApplication.clipboard().setText(self.composer_output.toPlainText())
-        self.hardware_action_status.setText("Launch command copied to the clipboard.") if hasattr(self, "hardware_action_status") else None
+        self.composer_status.setText("Launch command copied to the clipboard.")
 
     def save_composer_options(self):
         if not self.selected_game:
             QMessageBox.information(self, "Select a game", "Choose an installed game first.")
             return
+        if not self.composer_output.toPlainText().strip():
+            self.generate_composer_options()
         self._apply_composer_values()
         self.save_game_profile()
+        self.composer_status.setText(f"Saved a local launch profile for {self.selected_game.name}.")
 
     def apply_composer_options(self):
         if not self.selected_game:
             QMessageBox.information(self, "Select a game", "Choose an installed game first.")
             return
+        if not self.composer_output.toPlainText().strip():
+            self.generate_composer_options()
         self._apply_composer_values()
         self.apply_to_steam()
+        self.composer_status.setText("Reviewed the Steam apply action. Check the confirmation dialog for the result.")
 
     # ---------- Game logo actions ----------
     def _logo_game_changed(self, index: int):
@@ -1791,7 +1808,7 @@ class MainWindow(QMainWindow):
             title = self.active_session_game or "Game session active"
             detail = f"Steam AppID {self.active_session_appid} · {format_duration(elapsed)} · process match confirmed"
             capture = (
-                "FPS capture: MangoHud CSV is imported when the game exits."
+                "MangoHud is installed. FPS / frametime metrics are saved only if this game's launch options enable MangoHud logging."
                 if shutil.which("mangohud") else
                 "FPS capture unavailable: install MangoHud and enable it in Launch Composer."
             )
@@ -1856,14 +1873,29 @@ class MainWindow(QMainWindow):
                 format_duration(session.get("duration_seconds")),
                 self._format_metric(session.get("avg_fps")),
                 self._format_metric(session.get("one_percent_low")),
+                self._format_metric(session.get("zero_point_one_percent_low")),
                 self._format_metric(session.get("avg_frametime_ms"), " ms"),
+                self._format_metric(session.get("p99_frametime_ms"), " ms"),
+                self._format_metric(session.get("avg_gpu_load"), "%"),
+                self._format_metric(session.get("avg_cpu_load"), "%"),
                 self._format_metric(session.get("max_gpu_temp"), " °C"),
+                self._format_metric(session.get("max_cpu_temp"), " °C"),
+                self._format_metric(session.get("avg_gpu_power_w"), " W"),
+                self._format_metric(session.get("peak_vram_mb"), " MB"),
                 session.get("capture_status", ""),
             ]
             for column, value in enumerate(values):
                 item = QTableWidgetItem(str(value))
-                if column == 7 and "captured" not in str(value).lower():
+                if column == 14 and "captured" not in str(value).lower():
                     item.setForeground(QColor("#d7ad78"))
+                if column == 14:
+                    item.setToolTip(
+                        f"GPU clock avg/max: {self._format_metric(session.get('avg_gpu_clock_mhz'))} / {self._format_metric(session.get('max_gpu_clock_mhz'))} MHz\n"
+                        f"CPU clock avg/max: {self._format_metric(session.get('avg_cpu_clock_mhz'))} / {self._format_metric(session.get('max_cpu_clock_mhz'))} MHz\n"
+                        f"GPU memory clock avg/max: {self._format_metric(session.get('avg_gpu_mem_clock_mhz'))} / {self._format_metric(session.get('max_gpu_mem_clock_mhz'))} MHz\n"
+                        f"RAM average: {self._format_metric(session.get('avg_ram_mb'))} MB\n"
+                        f"Capture: {session.get('capture_status', '')}"
+                    )
                 table.setItem(row, column, item)
 
     @staticmethod
