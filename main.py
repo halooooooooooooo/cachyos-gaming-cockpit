@@ -445,11 +445,9 @@ class ArtworkLabel(QLabel):
             self.setPixmap(QPixmap())
             self.setText("◈\nSTEAM COVER")
             return
-        scaled = self._source_pixmap.scaled(self.size(), Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
-        x = max(0, (scaled.width() - self.width()) // 2)
-        y = max(0, (scaled.height() - self.height()) // 2)
+        scaled = self._source_pixmap.scaled(self.size() - QSize(22, 18), Qt.KeepAspectRatio, Qt.SmoothTransformation)
         self.setText("")
-        self.setPixmap(scaled.copy(x, y, self.width(), self.height()))
+        self.setPixmap(scaled)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -473,7 +471,7 @@ class GameTile(QFrame):
         layout.setContentsMargins(9, 9, 9, 10)
         layout.setSpacing(7)
         self.cover = ArtworkLabel()
-        self.cover.setFixedHeight(205)
+        self.cover.setFixedHeight(132)
         self.cover.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         layout.addWidget(self.cover)
         title_row = QHBoxLayout()
@@ -519,23 +517,6 @@ class GameTile(QFrame):
     def set_artwork(self, path: str | None):
         self.cover.set_artwork(path)
 
-    def set_logo(self, path: str | None):
-        if not path:
-            self.title.setPixmap(QPixmap())
-            self.title.setText(self.game_name)
-            self.title.setToolTip(self.game_name)
-            self.title.setFixedHeight(34)
-            return
-        pixmap = svg_pixmap(path, 520, 120) if str(path).lower().endswith(".svg") else QPixmap(path)
-        if pixmap.isNull():
-            self.title.setPixmap(QPixmap())
-            self.title.setText(self.game_name)
-            self.title.setFixedHeight(34)
-            return
-        self.title.setText("")
-        self.title.setPixmap(pixmap.scaled(220, 42, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-        self.title.setFixedHeight(42)
-        self.title.setToolTip(self.game_name)
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
@@ -548,13 +529,14 @@ class ArtworkSignals(QObject):
 
 
 class ArtworkTask(QRunnable):
-    def __init__(self, appid: str):
+    def __init__(self, game: steam.SteamGame):
         super().__init__()
-        self.appid = appid
+        self.game = game
+        self.appid = game.appid
         self.signals = ArtworkSignals()
 
     def run(self):
-        path = artwork.fetch_artwork(self.appid) or ""
+        path = artwork.fetch_artwork(self.appid, self.game) or ""
         self.signals.finished.emit(self.appid, path)
 
 
@@ -587,7 +569,6 @@ class MainWindow(QMainWindow):
         self.driver_result: dict | None = None
         self.gpu_devices = driver_updates.detect_gpus()
         self.driver_worker = None
-        self.logo_preview_svg = ""
         self._session_restore_checked = False
         self.recovered_sessions = game_sessions.recover_orphaned_sessions()
         self._build_ui()
@@ -2474,7 +2455,6 @@ class MainWindow(QMainWindow):
     # ---------- library ----------
     def refresh_games(self):
         self.games, self.scan_errors = steam.discover_games()
-        self._refresh_game_selectors()
         for game in self.games:
             performance.ingest_logs(game.appid, game.name)
         if hasattr(self, "game_grid"):
@@ -2550,7 +2530,6 @@ class MainWindow(QMainWindow):
             tile.launch_requested.connect(self.launch_game_by_appid)
             tile.favorite_requested.connect(self.toggle_favorite_for_appid)
             tile.set_selected(bool(self.selected_game and self.selected_game.appid == game.appid))
-            tile.set_logo(str(game_logos.logo_path(game.appid)) if game_logos.logo_path(game.appid) else None)
             self.game_tiles[game.appid] = tile
             row, column = divmod(index, columns)
             self.game_grid.addWidget(tile, row, column)
@@ -2569,7 +2548,10 @@ class MainWindow(QMainWindow):
         if appid in self.artwork_requested or appid in self.artwork_attempted:
             return
         self.artwork_requested.add(appid)
-        task = ArtworkTask(appid)
+        game = next((item for item in self.games if item.appid == appid), None)
+        if game is None:
+            return
+        task = ArtworkTask(game)
         task.signals.finished.connect(self._artwork_loaded)
         self.artwork_pool.start(task)
 
@@ -2761,8 +2743,6 @@ class MainWindow(QMainWindow):
         for appid, tile in self.game_tiles.items():
             tile.set_selected(appid == game.appid)
         self.refresh_game_performance(game.appid)
-        self._sync_composer_from_library()
-        self._sync_logo_game(game.appid)
         self.refresh_stats()
 
     def load_aion2_profile(self):
