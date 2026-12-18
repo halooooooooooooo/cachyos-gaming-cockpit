@@ -1096,13 +1096,23 @@ class MainWindow(QMainWindow):
             self._set_brain_card("drivers", "unknown", "Not yet checked", "Driver status checks run automatically shortly after launch.")
         else:
             devices = driver_result.get("devices", [])
-            updates = sum(1 for device in devices if device.get("status") == "update")
+            updates = [device for device in devices if device.get("status") == "update"]
+            unverifiable = [
+                device for device in devices
+                if device.get("status") not in {"current", "update"}
+            ]
             if not devices:
                 self._set_brain_card("drivers", "unknown", "No GPU detected", "No NVIDIA or AMD PCI graphics device was found.")
             elif updates:
-                self._set_brain_card("drivers", "warning", f"{updates} update(s) available", "Open the Optimization center to review and apply.")
+                self._set_brain_card("drivers", "warning", f"{len(updates)} update(s) available", "Open the Optimization center to review and apply.")
+            elif unverifiable:
+                detail = "; ".join(
+                    f"{device.get('name', 'GPU')}: {device.get('detail', 'status could not be verified')}"
+                    for device in unverifiable[:2]
+                )
+                self._set_brain_card("drivers", "unknown", f"{len(unverifiable)} device(s) unverified", detail)
             else:
-                self._set_brain_card("drivers", "ok", "Up to date", f"{len(devices)} graphics device(s) on current packages.")
+                self._set_brain_card("drivers", "ok", "Up to date", f"{len(devices)} graphics device(s) passed a fresh package check.")
 
         # --- Thermal & power ---
         if gpu and gpu.get("temp") is not None:
@@ -1112,7 +1122,7 @@ class MainWindow(QMainWindow):
             elif temp >= 75:
                 self._set_brain_card("thermal", "warning", f"{temp:.0f}°C GPU", "Warm, worth watching under sustained load.")
             else:
-                cpu_note = f"CPU at {cpu:.0f}% · comfortable thermal headroom." if cpu is not None else "Comfortable thermal headroom."
+                cpu_note = f"CPU utilization {cpu:.0f}% · GPU temperature below 75°C." if cpu is not None else "GPU temperature is below 75°C."
                 self._set_brain_card("thermal", "ok", f"{temp:.0f}°C GPU", cpu_note)
         else:
             self._set_brain_card("thermal", "unknown", "No GPU sensor", "Live temperature telemetry isn't exposed for this graphics stack.")
