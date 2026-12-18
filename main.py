@@ -41,7 +41,7 @@ import json
 import shlex
 
 APP_NAME = "CachyOS Gaming Cockpit"
-APP_VERSION = "0.6.0"
+APP_VERSION = "0.6.1"
 
 UI_TOKENS = {
     # Shared visual controls. Edit these values to tune the acrylic look.
@@ -255,7 +255,7 @@ class SystemMonitor:
 
 
 class HealthScanWorker(QThread):
-    completed = Signal(object, object)
+    completed = Signal(object, object, object)
     failed = Signal(str)
 
     def __init__(self, full_system: bool, parent=None):
@@ -266,7 +266,8 @@ class HealthScanWorker(QThread):
         try:
             result = health_checks.scan_integrity(self.full_system)
             snapshot = health_checks.system_snapshot()
-            self.completed.emit(result, snapshot)
+            report = health_checks.build_scan_report(result, snapshot)
+            self.completed.emit(result, snapshot, report)
         except Exception as exc:
             self.failed.emit(str(exc))
 
@@ -1526,71 +1527,165 @@ class MainWindow(QMainWindow):
 
         integrity_tab = QWidget()
         integrity_layout = QVBoxLayout(integrity_tab)
-        integrity_layout.setContentsMargins(10, 13, 10, 10)
-        summary_grid = QGridLayout()
-        summary_grid.setSpacing(10)
-        self.integrity_status = MetricCard("PACKAGE FILES", "Not scanned", "Gaming packages or full system", "#8b9cff")
-        self.journal_status = MetricCard("BOOT ERRORS", "Not scanned", "Recent journal errors", "#f1b36f")
-        self.storage_status = MetricCard("ROOT STORAGE", "Not scanned", "Filesystem capacity", "#62d9bd")
-        for index, card in enumerate((self.integrity_status, self.journal_status, self.storage_status)):
-            summary_grid.addWidget(card, 0, index)
-        integrity_layout.addLayout(summary_grid)
+        integrity_layout.setContentsMargins(12, 14, 12, 10)
+        integrity_layout.setSpacing(14)
 
-        scan_card = QFrame()
-        scan_card.setObjectName("card")
-        scan_layout = QVBoxLayout(scan_card)
-        scan_layout.setContentsMargins(16, 14, 16, 14)
-        self._section_header(scan_layout, "PACKAGE FILE INTEGRITY", "pacman -Qkk · read-only verification")
-        scan_desc = QLabel(
-            "Checks installed package files for missing files and detectable metadata / checksum mismatches. "
-            "This is not a filesystem repair tool and it does not modify files."
+        scan_controls_card = QFrame()
+        scan_controls_card.setObjectName("healthHeroCard")
+        scan_controls_layout = QHBoxLayout(scan_controls_card)
+        scan_controls_layout.setContentsMargins(19, 16, 19, 16)
+        scan_copy = QVBoxLayout()
+        scan_eyebrow = QLabel("SYSTEM DIAGNOSTICS  /  SAFE BY DEFAULT")
+        scan_eyebrow.setObjectName("eyebrow")
+        self.health_scan_title = QLabel("Your system is ready to scan.")
+        self.health_scan_title.setObjectName("sectionTitle")
+        self.health_scan_title.setStyleSheet("font-size:19px;font-weight:950")
+        self.health_scan_subtitle = QLabel(
+            "Check package files, the package database, kernel / driver warnings and root storage in one pass."
         )
-        scan_desc.setObjectName("muted")
-        scan_desc.setWordWrap(True)
-        scan_layout.addWidget(scan_desc)
-        scan_controls = QHBoxLayout()
-        self.full_system_check = QCheckBox("Check all installed packages (slower)")
-        self.full_system_check.setChecked(False)
-        scan_controls.addWidget(self.full_system_check)
-        scan_controls.addStretch(1)
-        self.health_scan_btn = QPushButton("Run integrity scan")
+        self.health_scan_subtitle.setObjectName("muted")
+        self.health_scan_subtitle.setWordWrap(True)
+        scan_copy.addWidget(scan_eyebrow)
+        scan_copy.addWidget(self.health_scan_title)
+        scan_copy.addWidget(self.health_scan_subtitle)
+        scan_controls_layout.addLayout(scan_copy, 1)
+        scan_actions = QVBoxLayout()
+        self.health_scan_btn = QPushButton("Scan my system")
         self.health_scan_btn.setObjectName("primary")
+        self.health_scan_btn.setMinimumWidth(180)
         self.health_scan_btn.clicked.connect(self.run_health_scan)
-        scan_controls.addWidget(self.health_scan_btn)
-        scan_layout.addLayout(scan_controls)
-        self.integrity_text = QPlainTextEdit()
-        self.integrity_text.setReadOnly(True)
-        self.integrity_text.setMinimumHeight(150)
-        self.integrity_text.setPlaceholderText("Run a scan to inspect package-managed files.")
-        scan_layout.addWidget(self.integrity_text)
-        self.repair_box = QFrame()
-        self.repair_box.setObjectName("softPanel")
-        repair_layout = QVBoxLayout(self.repair_box)
-        repair_layout.setContentsMargins(12, 10, 12, 10)
-        repair_layout.addWidget(QLabel("REINSTALL PACKAGES WITH REPORTED FILE WARNINGS"))
-        self.repair_checks_host = QWidget()
-        self.repair_checks = QVBoxLayout(self.repair_checks_host)
-        repair_layout.addWidget(self.repair_checks_host)
-        self.repair_btn = QPushButton("Review package reinstall")
-        self.repair_btn.setObjectName("primary")
-        self.repair_btn.clicked.connect(self.repair_selected_packages)
-        self.repair_btn.setEnabled(False)
-        repair_layout.addWidget(self.repair_btn)
-        scan_layout.addWidget(self.repair_box)
-        integrity_layout.addWidget(scan_card)
+        scan_actions.addWidget(self.health_scan_btn)
+        self.full_system_check = QCheckBox("Include all installed packages")
+        self.full_system_check.setToolTip("The full package verification may take significantly longer than the gaming-stack scan.")
+        scan_actions.addWidget(self.full_system_check)
+        scan_controls_layout.addLayout(scan_actions)
+        integrity_layout.addWidget(scan_controls_card)
 
-        diagnostics = QFrame()
-        diagnostics.setObjectName("card")
-        diagnostics_layout = QVBoxLayout(diagnostics)
-        diagnostics_layout.setContentsMargins(16, 13, 16, 13)
-        self._section_header(diagnostics_layout, "SYSTEM REPORT", "Kernel · package database · journal · filesystem capacity")
+        self.health_scan_progress = QProgressBar()
+        self.health_scan_progress.setRange(0, 0)
+        self.health_scan_progress.setTextVisible(False)
+        self.health_scan_progress.setFixedHeight(6)
+        self.health_scan_progress.setVisible(False)
+        integrity_layout.addWidget(self.health_scan_progress)
+
+        checks_grid = QGridLayout()
+        checks_grid.setSpacing(11)
+        self.health_check_widgets = {}
+        check_specs = [
+            ("package_files", "PACKAGE FILES", "pacman -Qkk", "Checking installed game components"),
+            ("package_database", "PACKAGE DATABASE", "pacman -Dk", "Checking local package metadata"),
+            ("kernel", "KERNEL & GPU", "journalctl kernel warnings", "Grouping driver and kernel events"),
+            ("storage", "ROOT STORAGE", "df + findmnt", "Checking space and filesystem type"),
+        ]
+        for index, (key, title_text, command, detail) in enumerate(check_specs):
+            card = QFrame()
+            card.setObjectName("healthCheckCard")
+            card.setProperty("state", "waiting")
+            card_layout = QVBoxLayout(card)
+            card_layout.setContentsMargins(14, 12, 14, 12)
+            card_layout.setSpacing(6)
+            top = QHBoxLayout()
+            glyph = QLabel("◌")
+            glyph.setObjectName("healthCheckGlyph")
+            glyph.setStyleSheet("color:#8295b4;font-size:18px;font-weight:900")
+            status = QLabel("WAITING")
+            status.setObjectName("healthCheckState")
+            status.setStyleSheet("color:#8295b4;font-size:10px;font-weight:950;letter-spacing:1px")
+            top.addWidget(glyph)
+            top.addStretch(1)
+            top.addWidget(status)
+            title_label = QLabel(title_text)
+            title_label.setStyleSheet("font-size:12px;font-weight:950;color:#eaf1ff;letter-spacing:0.8px")
+            command_label = QLabel(command)
+            command_label.setObjectName("healthCheckCommand")
+            command_label.setStyleSheet("font-size:10px;color:#7e95b8")
+            detail_label = QLabel(detail)
+            detail_label.setObjectName("healthCheckDetail")
+            detail_label.setObjectName("muted")
+            detail_label.setWordWrap(True)
+            card_layout.addLayout(top)
+            card_layout.addWidget(title_label)
+            card_layout.addWidget(command_label)
+            card_layout.addWidget(detail_label)
+            checks_grid.addWidget(card, index // 2, index % 2)
+            self.health_check_widgets[key] = {
+                "frame": card, "glyph": glyph, "status": status, "detail": detail_label,
+                "default": detail,
+            }
+        integrity_layout.addLayout(checks_grid)
+
+        findings_card = QFrame()
+        findings_card.setObjectName("card")
+        findings_layout = QVBoxLayout(findings_card)
+        findings_layout.setContentsMargins(17, 15, 17, 15)
+        findings_head = QHBoxLayout()
+        finding_copy = QVBoxLayout()
+        self.health_findings_title = QLabel("Scan findings")
+        self.health_findings_title.setObjectName("sectionTitle")
+        self.health_findings_summary = QLabel("Run a scan to see what was checked and what needs attention.")
+        self.health_findings_summary.setObjectName("muted")
+        self.health_findings_summary.setWordWrap(True)
+        finding_copy.addWidget(self.health_findings_title)
+        finding_copy.addWidget(self.health_findings_summary)
+        findings_head.addLayout(finding_copy, 1)
+        self.health_finding_count = QLabel("NOT SCANNED")
+        self.health_finding_count.setStyleSheet("background:rgba(110,133,170,35);border:1px solid rgba(125,149,190,75);border-radius:9px;padding:7px 10px;color:#a9b9d1;font-size:10px;font-weight:950")
+        findings_head.addWidget(self.health_finding_count, 0, Qt.AlignTop)
+        findings_layout.addLayout(findings_head)
+        self.health_findings_host = QWidget()
+        self.health_findings_layout = QVBoxLayout(self.health_findings_host)
+        self.health_findings_layout.setContentsMargins(0, 4, 0, 0)
+        self.health_findings_layout.setSpacing(9)
+        empty = QLabel("No scan results yet.")
+        empty.setObjectName("muted")
+        self.health_findings_layout.addWidget(empty)
+        findings_layout.addWidget(self.health_findings_host)
+        integrity_layout.addWidget(findings_card)
+
+        repair_card = QFrame()
+        repair_card.setObjectName("repairPanel")
+        repair_layout = QHBoxLayout(repair_card)
+        repair_layout.setContentsMargins(17, 14, 17, 14)
+        repair_copy = QVBoxLayout()
+        self.repair_title = QLabel("Safe repairs")
+        self.repair_title.setObjectName("sectionTitle")
+        self.repair_summary = QLabel(
+            "The Cockpit will identify package-file issues it can reinstall. Kernel, GPU and filesystem events are shown separately for review."
+        )
+        self.repair_summary.setObjectName("muted")
+        self.repair_summary.setWordWrap(True)
+        repair_copy.addWidget(self.repair_title)
+        repair_copy.addWidget(self.repair_summary)
+        repair_layout.addLayout(repair_copy, 1)
+        self.repair_all_btn = QPushButton("Fix all repairable issues")
+        self.repair_all_btn.setObjectName("primary")
+        self.repair_all_btn.setEnabled(False)
+        self.repair_all_btn.clicked.connect(self.repair_all_safe_issues)
+        repair_layout.addWidget(self.repair_all_btn)
+        integrity_layout.addWidget(repair_card)
+
+        details_row = QHBoxLayout()
+        self.system_details_btn = QToolButton()
+        self.system_details_btn.setText("Show technical details")
+        self.system_details_btn.setCheckable(True)
+        self.system_details_btn.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        self.system_details_btn.toggled.connect(
+            lambda visible: (
+                self.system_scan_text.setVisible(visible),
+                self.system_details_btn.setText("Hide technical details" if visible else "Show technical details"),
+            )
+        )
+        details_row.addWidget(self.system_details_btn)
+        details_row.addStretch(1)
+        integrity_layout.addLayout(details_row)
         self.system_scan_text = QPlainTextEdit()
+        self.system_scan_text.setObjectName("technicalDetails")
         self.system_scan_text.setReadOnly(True)
-        self.system_scan_text.setMinimumHeight(125)
-        diagnostics_layout.addWidget(self.system_scan_text)
-        integrity_layout.addWidget(diagnostics)
+        self.system_scan_text.setMinimumHeight(160)
+        self.system_scan_text.setVisible(False)
+        integrity_layout.addWidget(self.system_scan_text)
         integrity_layout.addStretch(1)
-        tabs.addTab(integrity_tab, "Integrity")
+        tabs.addTab(integrity_tab, "System scan")
 
         # Reuse the dedicated driver UI inside this consolidated System page.
         tabs.addTab(self._make_driver_page(), "GPU drivers")
