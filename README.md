@@ -15,7 +15,7 @@
 - Conservative per-game bottleneck indicators and suggestions derived from real MangoHud samples. They are heuristics, not hardware diagnoses or automatic graphics-setting changes.
 - Versioned plugin API (v1) for additional Python pages from ~/.local/share/cachyos-gaming-cockpit/plugins; plugins can be added or removed without rebuilding the core application.
 - Five persistent themes: Midnight Glass, Aurora, Violet Haze, Ember and Arctic.
-- Frosted-acrylic inspired translucent panels, rounded borders, soft shadows and subtle page fade transitions. Qt Widgets does not provide true backdrop blur for ordinary widgets; this is a translucent acrylic-style treatment, not compositor blur.
+- Frosted-acrylic inspired translucent panels, rounded borders, soft shadows, refined hover states and clear active navigation. Qt Widgets does not provide true backdrop blur for ordinary widgets; this is a translucent acrylic-style treatment, not compositor blur.
 - Expanded Steam library with collection metrics, search, A–Z/recently-installed sorting, favorites, and filters for saved profiles, custom Proton and AION 2.
 - New System Health & Tuning page with read-only package manifest checks, package database checks, recent boot journal errors, filesystem capacity and root filesystem type.
 - Optional full installed-package manifest scan; it may take several minutes and runs in the background.
