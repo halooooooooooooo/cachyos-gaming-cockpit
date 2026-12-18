@@ -14,7 +14,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QTimer, QSize, QByteArray, QThread, Signal, QObject, QRunnable, QThreadPool
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtGui import (
-    QAction, QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap,
+    QAction, QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QMovie,
 )
 from PySide6.QtWidgets import (
     QApplication, QAbstractItemView, QCheckBox, QComboBox, QFormLayout,
@@ -112,6 +112,10 @@ QComboBox QAbstractItemView { background: #142139; border: 1px solid #496188; se
 QPlainTextEdit { font-family: "JetBrains Mono", monospace; font-size: 11px; }
 QTableWidget, QListWidget { background: rgba(10, 19, 35, 235); border: 1px solid rgba(91, 119, 164, 100); border-radius: @RADIUS_MAIN@; gridline-color: rgba(91, 119, 164, 55); alternate-background-color: rgba(26, 41, 64, 225); outline: 0; }
 QHeaderView::section { background: rgba(32, 49, 76, 245); color: #b9c9e2; border: 0; padding: 10px; font-weight: 850; }
+QTabWidget::pane { background: rgba(12, 21, 37, 150); border: 1px solid rgba(117, 148, 197, 90); border-radius: @RADIUS_MAIN@; top: -1px; }
+QTabBar::tab { background: rgba(22, 35, 57, 210); color: #9eafca; border: 1px solid rgba(105, 133, 177, 80); border-bottom: 0; border-top-left-radius: @RADIUS_INNER@; border-top-right-radius: @RADIUS_INNER@; padding: 10px 20px; margin-right: 5px; font-weight: 800; }
+QTabBar::tab:selected { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 rgba(50, 104, 168, 230), stop:1 rgba(93, 75, 151, 220)); color: white; border-color: rgba(132, 174, 238, 165); }
+QTabBar::tab:hover:!selected { background: rgba(50, 70, 106, 230); color: #e8f0ff; }
 QTableWidget::item { padding: 8px; }
 QTableWidget::item:selected, QListWidget::item:selected { background: #315b91; color: white; }
 QListWidget::item { padding: 11px; border-radius: 7px; }
@@ -429,6 +433,7 @@ class ArtworkLabel(QLabel):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._source_pixmap = None
+        self._movie = None
         self.setObjectName("coverPlaceholder")
         self.setAlignment(Qt.AlignCenter)
         self.setText("")
@@ -436,6 +441,20 @@ class ArtworkLabel(QLabel):
         self.setStyleSheet("background:#0b1423;color:#68809e;border:1px solid #24364f;border-radius:10px;font-weight:900;letter-spacing:1px")
 
     def set_artwork(self, path: str | None):
+        if self._movie is not None:
+            self._movie.stop()
+            self._movie = None
+        self.setMovie(None)
+        self._source_pixmap = None
+        if path and str(path).lower().endswith(".gif"):
+            movie = QMovie(str(path))
+            if movie.isValid():
+                self._movie = movie
+                self.setText("")
+                movie.setScaledSize(self.size() - QSize(22, 18))
+                self.setMovie(movie)
+                movie.start()
+                return
         pixmap = QPixmap(path) if path else QPixmap()
         self._source_pixmap = pixmap if not pixmap.isNull() else None
         self._render_artwork()
@@ -451,7 +470,10 @@ class ArtworkLabel(QLabel):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self._render_artwork()
+        if self._movie is not None:
+            self._movie.setScaledSize(self.size() - QSize(22, 18))
+        else:
+            self._render_artwork()
 
 
 class GameTile(QFrame):
