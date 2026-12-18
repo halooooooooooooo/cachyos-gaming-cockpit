@@ -4,7 +4,7 @@
 
 ## What's new in v0.6.0
 
-- Consolidated the navigation into Overview, Game Library, Performance, Optimization Center, System & Security, Gaming Tools, Saved Profiles and Settings. The standalone Launch Composer, native game icon resolution and duplicate Sessions destinations have been removed.
+- Consolidated the navigation into Overview, Game Library, Performance, Optimization Center, System & Security, Gaming Tools, Saved Profiles and Settings. The standalone Launch Composer, custom Game Logo Studio and duplicate Sessions destination have been removed.
 - Rebuilt the overview and game library with a more focused dark-glass layout, clearer spacing, smaller live-status surfaces and one per-game launch editor in the Library.
 - Game artwork now resolves locally from a Steam icon cache, matching Linux desktop-entry icon, or embedded Windows executable icon. If no native icon is found, the artwork stays empty. The app no longer generates user-authored logos or fetches generic artwork from the internet.
 - Combined session history and analysis into Performance. Selecting a game session plots actual MangoHud frametime samples with 60 FPS / 30 FPS reference lines, and exposes average / p95 readings and the full session detail inspector. The graph is explicitly a MangoHud log-sample timeline, not a fabricated per-frame trace.
@@ -26,18 +26,17 @@
 
 ## Existing capabilities retained
 
-- Premium Steam library grid with locally cached cover artwork, search, favorites, launch shortcuts and game-profile selection.
+- Steam library grid with local native icons from Steam cache, desktop entries or embedded Windows executables; if none exists, the artwork remains blank. Search, favorites, launch shortcuts and per-game profile selection remain available.
 - Opt-in, per-game MangoHud CSV capture for FPS, 1% lows, frametimes, GPU load, VRAM and temperatures. Summaries are stored in a local SQLite database; online uploads are disabled.
 - Conservative per-game bottleneck indicators and suggestions derived from real MangoHud samples. They are heuristics, not hardware diagnoses or automatic graphics-setting changes.
 - Versioned plugin API (v1) for additional Python pages from ~/.local/share/cachyos-gaming-cockpit/plugins; plugins can be added or removed without rebuilding the core application.
 - Five persistent themes from v0.4.1: Midnight Glass, Aurora, Violet Haze, Ember and Arctic.
 - Frosted-acrylic inspired translucent panels, rounded borders, soft shadows, refined hover states and clear active navigation. Qt Widgets does not provide true backdrop blur for ordinary widgets; this is a translucent acrylic-style treatment, not compositor blur.
 - Expanded Steam library with collection metrics, search, A–Z/recently-installed sorting, favorites, and filters for saved profiles, custom Proton and AION 2.
-- New System Health & Tuning page with read-only package manifest checks, package database checks, recent boot journal errors, filesystem capacity and root filesystem type.
+- System & Security combines read-only package integrity checks, recent boot journal errors, filesystem capacity, GPU driver status and optional on-demand ClamAV scans.
 - Optional full installed-package manifest scan; it may take several minutes and runs in the background.
 - Selective reinstall for packages reported with missing package-managed files. The app opens a visible terminal for `sudo pacman -S`; the user reviews and confirms the transaction.
-- Individually selectable recommendations for per-game GameMode, the performance power profile, and periodic SSD TRIM.
-- The health scan checks package-managed file presence; it is not a complete filesystem corruption detector. It never runs `fsck` on mounted filesystems. Actual filesystem repair must be performed offline from recovery/live media with the correct filesystem-specific tool.
+- `pacman -Qkk` detects missing or altered package-managed files; it is not a complete filesystem corruption detector and cannot verify unowned files. The Cockpit never runs `fsck` on mounted filesystems. Actual filesystem repair must be performed offline from recovery/live media with the correct filesystem-specific tool.
 
 ## Gaming tools catalogue
 
