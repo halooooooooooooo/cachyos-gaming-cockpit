@@ -11,7 +11,8 @@ import sys
 import time
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, QSize, QThread, Signal, QObject, QRunnable, QThreadPool
+from PySide6.QtCore import Qt, QTimer, QSize, QByteArray, QThread, Signal, QObject, QRunnable, QThreadPool
+from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtGui import (
     QAction, QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap,
 )
@@ -32,11 +33,15 @@ import health_checks
 import artwork
 import performance
 import plugin_manager
+import game_sessions
+import hardware_profiles
+import driver_updates
+import game_logos
 import json
 import shlex
 
 APP_NAME = "CachyOS Gaming Cockpit"
-APP_VERSION = "0.4.1"
+APP_VERSION = "0.5.0"
 
 UI_TOKENS = {
     # Shared visual controls. Edit these values to tune the acrylic look.
@@ -76,6 +81,7 @@ QFrame#card:hover, QFrame#toolCard:hover, QFrame#glassPanel:hover { border-color
 QFrame#hero { background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #152d49, stop:0.52 #21365d, stop:1 #342951); border: 1px solid rgba(130, 164, 226, 135); border-radius: @RADIUS_MAIN@; }
 QFrame#sidebarCard { background: @PANEL@; border: 1px solid rgba(157, 176, 220, 85); border-radius: @RADIUS_INNER@; }
 QFrame#softPanel:hover { border-color: @PURPLE@; }
+QFrame#commandPanel { background: rgba(24, 34, 60, 220); border: 1px solid rgba(153, 132, 255, 105); border-radius: @RADIUS_MAIN@; }
 QPushButton#chip:hover { border-color: @PURPLE@; }
 QFrame#toolCard { background: rgba(17, 28, 46, 225); }
 QFrame#toolCard[warning="true"] { border-color: #88614b; }
@@ -85,6 +91,8 @@ QFrame#gameTile[selected="true"] { border: 2px solid @BLUE@; background: rgba(31
 QLabel#coverPlaceholder { background: rgba(9, 18, 33, 235); color: #7890b2; border: 1px solid rgba(104, 134, 180, 90); border-radius: @RADIUS_INNER@; font-weight: 900; letter-spacing: 1px; }
 QLabel#tileTitle { color: #f3f6ff; font-size: 13px; font-weight: 900; }
 QLabel#tileMeta { color: #91a3c0; font-size: 10px; }
+QLabel#logoPreview { color: #a8bad4; background: rgba(8, 16, 31, 170); border: 1px solid rgba(116, 151, 207, 95); border-radius: 14px; }
+QTableWidget#sessionTable::item { padding: 7px; }
 QLabel#bigNumber { font-size: 31px; font-weight: 950; color: #f4f7ff; }
 QPushButton#chip { background: rgba(38, 55, 83, 190); border: 1px solid rgba(130, 158, 203, 100); border-radius: @RADIUS_INNER@; padding: 7px 12px; }
 QPushButton { background: rgba(31, 47, 73, 235); border: 1px solid rgba(105, 133, 177, 100); border-radius: @RADIUS_INNER@; padding: 9px 14px; color: #eaf1ff; font-weight: 750; }
@@ -146,6 +154,30 @@ def human_bytes(value: int) -> str:
             return f"{number:.1f} {unit}"
         number /= 1024
     return f"{number:.1f} TB"
+
+
+
+def svg_pixmap(source: str | Path, width: int = 900, height: int = 300) -> QPixmap:
+    """Render an SVG file or source string to a transparent pixmap."""
+    text_source = str(source)
+    renderer = QSvgRenderer(QByteArray(text_source.encode("utf-8"))) if "<svg" in text_source[:500] else QSvgRenderer(text_source)
+    if not renderer.isValid():
+        return QPixmap()
+    pixmap = QPixmap(max(1, width), max(1, height))
+    pixmap.fill(Qt.transparent)
+    painter = QPainter(pixmap)
+    renderer.render(painter)
+    painter.end()
+    return pixmap
+
+
+def format_duration(seconds: float | int | None) -> str:
+    total = max(0, int(seconds or 0))
+    hours, remainder = divmod(total, 3600)
+    minutes, secs = divmod(remainder, 60)
+    if hours:
+        return f"{hours:02d}:{minutes:02d}:{secs:02d}"
+    return f"{minutes:02d}:{secs:02d}"
 
 
 class SystemMonitor:
@@ -231,6 +263,18 @@ class HealthScanWorker(QThread):
             result = health_checks.scan_integrity(self.full_system)
             snapshot = health_checks.system_snapshot()
             self.completed.emit(result, snapshot)
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
+
+class DriverScanWorker(QThread):
+    completed = Signal(object)
+    failed = Signal(str)
+
+    def run(self):
+        try:
+            self.completed.emit(driver_updates.check_driver_updates())
         except Exception as exc:
             self.failed.emit(str(exc))
 
@@ -360,6 +404,7 @@ class GameTile(QFrame):
         self.cover.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         layout.addWidget(self.cover)
         title_row = QHBoxLayout()
+        self.game_name = game.name
         self.title = QLabel(game.name)
         self.title.setObjectName("tileTitle")
         self.title.setWordWrap(True)
@@ -400,6 +445,24 @@ class GameTile(QFrame):
 
     def set_artwork(self, path: str | None):
         self.cover.set_artwork(path)
+
+    def set_logo(self, path: str | None):
+        if not path:
+            self.title.setPixmap(QPixmap())
+            self.title.setText(self.game_name)
+            self.title.setToolTip(self.game_name)
+            self.title.setFixedHeight(34)
+            return
+        pixmap = svg_pixmap(path, 520, 120) if str(path).lower().endswith(".svg") else QPixmap(path)
+        if pixmap.isNull():
+            self.title.setPixmap(QPixmap())
+            self.title.setText(self.game_name)
+            self.title.setFixedHeight(34)
+            return
+        self.title.setText("")
+        self.title.setPixmap(pixmap.scaled(220, 42, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        self.title.setFixedHeight(42)
+        self.title.setToolTip(self.game_name)
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
@@ -442,6 +505,17 @@ class MainWindow(QMainWindow):
         self.artwork_requested: set[str] = set()
         self.artwork_attempted: set[str] = set()
         self.game_tiles: dict[str, GameTile] = {}
+        self.active_session_id: int | None = None
+        self.active_session_appid: str | None = None
+        self.active_session_game: str | None = None
+        self.active_session_started = 0.0
+        self.active_session_baseline: set[str] = set()
+        self.session_auto_power_changed = False
+        self.driver_result: dict | None = None
+        self.driver_worker = None
+        self.logo_preview_svg = ""
+        self._session_restore_checked = False
+        self.recovered_sessions = game_sessions.recover_orphaned_sessions()
         self._build_ui()
         self._setup_tray()
         self.refresh_games()
@@ -449,6 +523,8 @@ class MainWindow(QMainWindow):
         self.refresh_tools()
         self.timer = QTimer(self); self.timer.timeout.connect(self.refresh_stats); self.timer.start(2000)
         self.tool_timer = QTimer(self); self.tool_timer.timeout.connect(self.refresh_tools); self.tool_timer.start(15000)
+        self.session_timer = QTimer(self); self.session_timer.timeout.connect(self.poll_game_sessions); self.session_timer.start(5000)
+        QTimer.singleShot(0, self.poll_game_sessions)
 
     # ---------- shared layout helpers ----------
     def _scroll_page(self, title: str, subtitle: str):
@@ -529,19 +605,39 @@ class MainWindow(QMainWindow):
         side.addWidget(self.gpu_badge); side.addSpacing(16)
         self.nav_buttons = {}
         self.loaded_plugins, self.plugin_errors = plugin_manager.load_plugins(self)
+        self.nav_scroll = QScrollArea()
+        self.nav_scroll.setWidgetResizable(True)
+        self.nav_scroll.setFrameShape(QFrame.NoFrame)
+        self.nav_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        nav_host = QWidget()
+        nav_layout = QVBoxLayout(nav_host)
+        nav_layout.setContentsMargins(0, 0, 0, 0)
+        nav_layout.setSpacing(6)
         nav_items = [
             ("overview", "⌂", "Overview"), ("library", "▣", "Game library"),
-            ("profiles", "◈", "Game profiles"), ("tools", "⌘", "Gaming tools"),
-            ("performance", "⌁", "Performance"), ("health", "✧", "System health"), ("settings", "⚙", "Settings"),
+            ("composer", "⌘", "Launch composer"), ("logo-studio", "✦", "Game logo studio"),
+            ("profiles", "◈", "Game profiles"), ("sessions", "◉", "Game sessions"),
+            ("hardware", "⌁", "Hardware profiles"), ("drivers", "⬡", "GPU drivers"),
+            ("tools", "⚒", "Gaming tools"), ("performance", "▥", "Performance"),
+            ("health", "✧", "System health"), ("settings", "⚙", "Settings"),
         ]
         for plugin in self.loaded_plugins:
             nav_items.append((f"plugin:{plugin.plugin_id}", plugin.icon, plugin.name))
         for key, glyph, label in nav_items:
-            button = QPushButton(f"{glyph}    {label}"); button.setObjectName("nav")
+            button = QPushButton(f"{glyph}    {label}")
+            button.setObjectName("nav")
             button.setProperty("active", key == "overview")
             button.clicked.connect(lambda checked=False, k=key: self.show_page(k))
-            side.addWidget(button); self.nav_buttons[key] = button
-        side.addStretch(1)
+            nav_layout.addWidget(button)
+            self.nav_buttons[key] = button
+        nav_layout.addStretch(1)
+        self.nav_scroll.setWidget(nav_host)
+        side.addWidget(self.nav_scroll, 1)
+
+        self.side_game_status = QLabel("◉  No game session active")
+        self.side_game_status.setObjectName("muted")
+        self.side_game_status.setWordWrap(True)
+        side.addWidget(self.side_game_status)
         self.side_steam = QLabel("●  Steam: checking"); self.side_steam.setObjectName("muted"); side.addWidget(self.side_steam)
         self.side_session = QLabel(f"{os.environ.get('XDG_CURRENT_DESKTOP','Desktop')} · {os.environ.get('XDG_SESSION_TYPE','session')}")
         self.side_session.setObjectName("muted"); self.side_session.setWordWrap(True); side.addWidget(self.side_session)
@@ -553,9 +649,18 @@ class MainWindow(QMainWindow):
         self.pages.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.pages.setAttribute(Qt.WA_StyledBackground, True)
         self.page_map = {
-            "overview": self._make_overview(), "library": self._make_library(),
-            "profiles": self._make_profiles(), "tools": self._make_tools(),
-            "performance": self._make_performance(), "health": self._make_health(), "settings": self._make_settings(),
+            "overview": self._make_overview(),
+            "library": self._make_library(),
+            "composer": self._make_composer(),
+            "logo-studio": self._make_logo_studio(),
+            "profiles": self._make_profiles(),
+            "sessions": self._make_sessions(),
+            "hardware": self._make_hardware_profiles(),
+            "drivers": self._make_driver_page(),
+            "tools": self._make_tools(),
+            "performance": self._make_performance(),
+            "health": self._make_health(),
+            "settings": self._make_settings(),
         }
         for plugin in self.loaded_plugins:
             key = f"plugin:{plugin.plugin_id}"
@@ -673,6 +778,32 @@ class MainWindow(QMainWindow):
         self._section_header(rl, "Installed Steam games", "Double-click a title to edit its profile")
         self.recent_list = QListWidget(); self.recent_list.setMaximumHeight(190); self.recent_list.itemDoubleClicked.connect(self.open_game_from_recent); rl.addWidget(self.recent_list)
         layout.addWidget(recent_card)
+
+        command_card = QFrame()
+        command_card.setObjectName("glassPanel")
+        command_layout = QVBoxLayout(command_card)
+        command_layout.setContentsMargins(18, 16, 18, 16)
+        self._section_header(command_layout, "LIVE GAME INTELLIGENCE", "Automatic detection · local session history")
+        self.overview_session_status = QLabel(
+            "Waiting for a running process that matches an installed Steam game. "
+            "FPS metrics are collected only when MangoHud logging is configured."
+        )
+        self.overview_session_status.setWordWrap(True)
+        self.overview_session_status.setObjectName("muted")
+        command_layout.addWidget(self.overview_session_status)
+        shortcuts = QHBoxLayout()
+        sessions_btn = QPushButton("Game sessions")
+        sessions_btn.clicked.connect(lambda: self.show_page("sessions"))
+        hardware_btn = QPushButton("Hardware profiles")
+        hardware_btn.clicked.connect(lambda: self.show_page("hardware"))
+        driver_btn = QPushButton("GPU driver status")
+        driver_btn.clicked.connect(lambda: self.show_page("drivers"))
+        shortcuts.addWidget(sessions_btn)
+        shortcuts.addWidget(hardware_btn)
+        shortcuts.addWidget(driver_btn)
+        shortcuts.addStretch(1)
+        command_layout.addLayout(shortcuts)
+        layout.addWidget(command_card)
         return page
 
     # ---------- Game library ----------
@@ -824,6 +955,394 @@ class MainWindow(QMainWindow):
         split.setSizes([420, 650])
         layout.addWidget(split, 1)
         self.refresh_profiles(); return page
+
+
+    # ---------- Launch Options Composer ----------
+    def _make_composer(self):
+        page, layout = self._scroll_page(
+            "Launch options composer",
+            "Build a per-game launch command with visible, reversible options. Review the generated string before saving it to Steam."
+        )
+        hero = QFrame()
+        hero.setObjectName("hero")
+        hero_layout = QVBoxLayout(hero)
+        hero_layout.setContentsMargins(22, 18, 22, 18)
+        eyebrow = QLabel("PER-GAME CONFIGURATION  /  PREVIEW BEFORE APPLY")
+        eyebrow.setObjectName("eyebrow")
+        title = QLabel("Compose your launch stack.")
+        title.setObjectName("heroTitle")
+        description = QLabel("The composer edits local settings first. Steam is only changed when you explicitly choose Apply.")
+        description.setObjectName("heroSubtitle")
+        description.setWordWrap(True)
+        hero_layout.addWidget(eyebrow)
+        hero_layout.addWidget(title)
+        hero_layout.addWidget(description)
+        layout.addWidget(hero)
+
+        select_card, select_layout = self._card(layout)
+        self._section_header(select_layout, "TARGET GAME", "Select an installed Steam title")
+        self.composer_game_combo = QComboBox()
+        self.composer_game_combo.currentIndexChanged.connect(self._composer_game_changed)
+        select_layout.addWidget(self.composer_game_combo)
+
+        options_card, options_layout = self._card(layout)
+        self._section_header(options_layout, "LAUNCH FEATURES", "Enable only what you need")
+        controls = QGridLayout()
+        self.composer_sharpen_check = QCheckBox("NVIDIA driver sharpening")
+        self.composer_sharpen_value = QSpinBox()
+        self.composer_sharpen_value.setRange(0, 100)
+        self.composer_sharpen_value.setValue(40)
+        self.composer_sharpen_value.setSuffix("%")
+        self.composer_ngx_check = QCheckBox("Proton NGX updater")
+        self.composer_mangohud_check = QCheckBox("MangoHud overlay")
+        self.composer_gamemode_check = QCheckBox("GameMode performance request")
+        self.composer_record_check = QCheckBox("Record FPS and frametime locally")
+        self.composer_preset_combo = QComboBox()
+        for label, value in [
+            ("No DLSS render-preset override", ""),
+            ("K · Quality / Balanced", "render_preset_k"),
+            ("Latest recommended", "render_preset_latest"),
+            ("M · experimental", "render_preset_m"),
+            ("L · experimental", "render_preset_l"),
+        ]:
+            self.composer_preset_combo.addItem(label, value)
+        self.composer_proton_combo = QComboBox()
+        self.composer_proton_combo.addItem("Steam default")
+        controls.addWidget(self.composer_sharpen_check, 0, 0)
+        controls.addWidget(self.composer_sharpen_value, 0, 1)
+        controls.addWidget(self.composer_ngx_check, 1, 0)
+        controls.addWidget(self.composer_gamemode_check, 1, 1)
+        controls.addWidget(self.composer_mangohud_check, 2, 0)
+        controls.addWidget(self.composer_record_check, 2, 1)
+        controls.addWidget(QLabel("DLSS render preset"), 3, 0)
+        controls.addWidget(self.composer_preset_combo, 3, 1)
+        controls.addWidget(QLabel("Compatibility tool"), 4, 0)
+        controls.addWidget(self.composer_proton_combo, 4, 1)
+        options_layout.addLayout(controls)
+
+        output_card, output_layout = self._card(layout)
+        self._section_header(output_layout, "GENERATED STEAM LAUNCH OPTIONS", "Editable output · copied or applied only on request")
+        self.composer_output = QPlainTextEdit()
+        self.composer_output.setPlaceholderText("Choose a game, enable options, then generate your command…")
+        self.composer_output.setMinimumHeight(145)
+        output_layout.addWidget(self.composer_output)
+        actions = QGridLayout()
+        generate = QPushButton("Generate command")
+        generate.setObjectName("primary")
+        generate.clicked.connect(self.generate_composer_options)
+        copy = QPushButton("Copy command")
+        copy.clicked.connect(self.copy_composer_options)
+        save = QPushButton("Save local profile")
+        save.clicked.connect(self.save_composer_options)
+        apply = QPushButton("Apply to Steam")
+        apply.setObjectName("primary")
+        apply.clicked.connect(self.apply_composer_options)
+        actions.addWidget(generate, 0, 0)
+        actions.addWidget(copy, 0, 1)
+        actions.addWidget(save, 1, 0)
+        actions.addWidget(apply, 1, 1)
+        output_layout.addLayout(actions)
+        note = QLabel("Applying requires Steam to be fully closed and creates timestamped backups. MangoHud FPS capture requires MangoHud to be injected into the game at launch.")
+        note.setObjectName("muted")
+        note.setWordWrap(True)
+        output_layout.addWidget(note)
+        return page
+
+    # ---------- Game Logo Studio ----------
+    def _make_logo_studio(self):
+        page, layout = self._scroll_page(
+            "Game logo studio",
+            "Build custom, scalable wordmarks for your Steam library. Logo creation is local and works without an AI key or network service."
+        )
+        hero = QFrame()
+        hero.setObjectName("hero")
+        hero_layout = QVBoxLayout(hero)
+        hero_layout.setContentsMargins(22, 18, 22, 18)
+        eyebrow = QLabel("GAME IDENTITY  /  OFFLINE SVG CREATOR")
+        eyebrow.setObjectName("eyebrow")
+        title = QLabel("Give every game its own identity.")
+        title.setObjectName("heroTitle")
+        desc = QLabel("Generate editable SVG logos, assign them to individual games, and export transparent PNG artwork.")
+        desc.setObjectName("heroSubtitle")
+        desc.setWordWrap(True)
+        hero_layout.addWidget(eyebrow)
+        hero_layout.addWidget(title)
+        hero_layout.addWidget(desc)
+        layout.addWidget(hero)
+
+        editor_card, editor_layout = self._card(layout)
+        self._section_header(editor_layout, "LOGO DESIGN CONTROLS", "Preview before assigning")
+        self.logo_game_combo = QComboBox()
+        self.logo_game_combo.currentIndexChanged.connect(self._logo_game_changed)
+        editor_layout.addWidget(QLabel("Game"))
+        editor_layout.addWidget(self.logo_game_combo)
+        self.logo_name_input = QLineEdit()
+        self.logo_name_input.setPlaceholderText("Game title / wordmark…")
+        editor_layout.addWidget(QLabel("Logo text"))
+        editor_layout.addWidget(self.logo_name_input)
+        self.logo_subtitle_input = QLineEdit()
+        self.logo_subtitle_input.setPlaceholderText("Optional subtitle (e.g. WORLD CHAMPIONSHIP)")
+        editor_layout.addWidget(QLabel("Subtitle"))
+        editor_layout.addWidget(self.logo_subtitle_input)
+        row = QHBoxLayout()
+        self.logo_style_combo = QComboBox()
+        self.logo_style_combo.addItems(list(game_logos.STYLES))
+        self.logo_palette_combo = QComboBox()
+        self.logo_palette_combo.addItems(list(game_logos.PALETTES))
+        self.logo_emblem_combo = QComboBox()
+        self.logo_emblem_combo.addItems(list(game_logos.EMBLEMS))
+        for label, combo in (("Style", self.logo_style_combo), ("Palette", self.logo_palette_combo), ("Emblem", self.logo_emblem_combo)):
+            field = QVBoxLayout()
+            caption = QLabel(label)
+            caption.setObjectName("muted")
+            field.addWidget(caption)
+            field.addWidget(combo)
+            row.addLayout(field, 1)
+        editor_layout.addLayout(row)
+
+        preview_card, preview_layout = self._card(layout)
+        self._section_header(preview_layout, "LIVE PREVIEW", "Original vector artwork · transparent export")
+        self.logo_preview = QLabel("Choose a game and generate a logo preview.")
+        self.logo_preview.setAlignment(Qt.AlignCenter)
+        self.logo_preview.setMinimumHeight(230)
+        self.logo_preview.setObjectName("logoPreview")
+        self.logo_preview.setStyleSheet("background:rgba(5,12,25,150);border:1px dashed rgba(119,157,220,120);border-radius:14px;padding:14px;color:#899bb7")
+        preview_layout.addWidget(self.logo_preview)
+        self.logo_status = QLabel("Logos are saved per Steam AppID under the Cockpit's local data directory.")
+        self.logo_status.setObjectName("muted")
+        self.logo_status.setWordWrap(True)
+        preview_layout.addWidget(self.logo_status)
+        actions = QGridLayout()
+        preview_btn = QPushButton("Generate preview")
+        preview_btn.setObjectName("primary")
+        preview_btn.clicked.connect(self.generate_logo_preview)
+        save_btn = QPushButton("Save to game")
+        save_btn.clicked.connect(self.save_game_logo)
+        import_btn = QPushButton("Import SVG")
+        import_btn.clicked.connect(self.import_game_logo)
+        export_svg_btn = QPushButton("Export SVG")
+        export_svg_btn.clicked.connect(self.export_game_logo_svg)
+        export_png_btn = QPushButton("Export PNG")
+        export_png_btn.clicked.connect(self.export_game_logo_png)
+        actions.addWidget(preview_btn, 0, 0)
+        actions.addWidget(save_btn, 0, 1)
+        actions.addWidget(import_btn, 1, 0)
+        actions.addWidget(export_svg_btn, 1, 1)
+        actions.addWidget(export_png_btn, 2, 0, 1, 2)
+        preview_layout.addLayout(actions)
+        return page
+
+    # ---------- Game Sessions ----------
+    def _make_sessions(self):
+        page, layout = self._scroll_page(
+            "Game sessions",
+            "Automatic playtime tracking for installed Steam games. Metrics are linked to a session only when a matching game process is detected."
+        )
+        hero = QFrame()
+        hero.setObjectName("hero")
+        hero_layout = QVBoxLayout(hero)
+        hero_layout.setContentsMargins(22, 18, 22, 18)
+        eyebrow = QLabel("SESSION INTELLIGENCE  /  LOCAL ONLY")
+        eyebrow.setObjectName("eyebrow")
+        title = QLabel("Every session, accounted for.")
+        title.setObjectName("heroTitle")
+        desc = QLabel("The monitor ignores the Steam client itself. It waits for a process that matches an installed game's AppID or install path.")
+        desc.setObjectName("heroSubtitle")
+        desc.setWordWrap(True)
+        hero_layout.addWidget(eyebrow)
+        hero_layout.addWidget(title)
+        hero_layout.addWidget(desc)
+        layout.addWidget(hero)
+
+        active_card, active_layout = self._card(layout)
+        self._section_header(active_layout, "LIVE SESSION", "5-second process scan")
+        self.session_active_title = QLabel("No compatible game detected")
+        self.session_active_title.setObjectName("metricValue")
+        self.session_active_detail = QLabel("Open an installed Steam game to start local playtime tracking.")
+        self.session_active_detail.setObjectName("muted")
+        self.session_active_detail.setWordWrap(True)
+        active_layout.addWidget(self.session_active_title)
+        active_layout.addWidget(self.session_active_detail)
+        self.session_capture_detail = QLabel("FPS / frametime: waiting for a MangoHud-enabled session.")
+        self.session_capture_detail.setObjectName("muted")
+        active_layout.addWidget(self.session_capture_detail)
+
+        history_card, history_layout = self._card(layout)
+        self._section_header(history_layout, "PLAYTIME HISTORY", "FPS and sensor metrics are left blank when no MangoHud CSV exists")
+        self.session_table = QTableWidget(0, 8)
+        self.session_table.setHorizontalHeaderLabels(["GAME", "STARTED", "PLAY TIME", "AVG FPS", "1% LOW", "AVG FRAME", "GPU TEMP", "CAPTURE"])
+        self.session_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.session_table.horizontalHeader().setSectionResizeMode(7, QHeaderView.Stretch)
+        for column in range(1, 7):
+            self.session_table.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeToContents)
+        self.session_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.session_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.session_table.verticalHeader().setVisible(False)
+        self.session_table.setMinimumHeight(280)
+        history_layout.addWidget(self.session_table)
+        actions = QHBoxLayout()
+        refresh = QPushButton("Refresh history")
+        refresh.clicked.connect(self.refresh_session_history)
+        folder = QPushButton("Open session data folder")
+        folder.clicked.connect(lambda: self.open_local_folder(game_sessions.database_path().parent))
+        actions.addWidget(refresh)
+        actions.addWidget(folder)
+        actions.addStretch(1)
+        history_layout.addLayout(actions)
+        note = QLabel("Session time is tracked automatically. FPS, 1% lows, frametime, GPU / CPU load, temperatures, VRAM and RAM come only from compatible MangoHud CSV logs. The Cockpit never estimates missing metrics or uploads captures.")
+        note.setObjectName("muted")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        self.refresh_session_history()
+        return page
+
+    # ---------- Hardware Profiles ----------
+    def _make_hardware_profiles(self):
+        page, layout = self._scroll_page(
+            "Hardware profiles",
+            "Switch between configurable gaming and quiet-use power profiles using the profiles exposed by your system. Every change can be restored."
+        )
+        hero = QFrame()
+        hero.setObjectName("hero")
+        hero_layout = QVBoxLayout(hero)
+        hero_layout.setContentsMargins(22, 18, 22, 18)
+        eyebrow = QLabel("POWER MANAGEMENT  /  REVERSIBLE")
+        eyebrow.setObjectName("eyebrow")
+        title = QLabel("Choose how your rig behaves.")
+        title.setObjectName("heroTitle")
+        desc = QLabel("Uses power-profiles-daemon only. No overclocking, voltage changes, fan curves or kernel tuning.")
+        desc.setObjectName("heroSubtitle")
+        hero_layout.addWidget(eyebrow)
+        hero_layout.addWidget(title)
+        hero_layout.addWidget(desc)
+        layout.addWidget(hero)
+
+        status_card, status_layout = self._card(layout)
+        self._section_header(status_layout, "CURRENT HARDWARE POWER STATE")
+        self.hardware_current_label = QLabel("Detecting power profiles…")
+        self.hardware_current_label.setObjectName("metricValue")
+        self.hardware_detail_label = QLabel("Available profiles depend on your laptop / motherboard and power daemon.")
+        self.hardware_detail_label.setObjectName("muted")
+        self.hardware_detail_label.setWordWrap(True)
+        status_layout.addWidget(self.hardware_current_label)
+        status_layout.addWidget(self.hardware_detail_label)
+
+        profiles_card, profiles_layout = self._card(layout)
+        self._section_header(profiles_layout, "CONFIGURABLE PRESETS", "Choose the system profile for each Cockpit preset")
+        self.hardware_gaming_combo = QComboBox()
+        self.hardware_quiet_combo = QComboBox()
+        profiles = hardware_profiles.inspect()
+        available = profiles.get("available", [])
+        choices = available or list(hardware_profiles.PROFILE_NAMES)
+        self.hardware_gaming_combo.addItems(choices)
+        self.hardware_quiet_combo.addItems(choices)
+        recommended = hardware_profiles.recommended_targets(choices)
+        self.hardware_gaming_combo.setCurrentText(self.preferences.get("gaming_power_profile", recommended["gaming"]))
+        self.hardware_quiet_combo.setCurrentText(self.preferences.get("quiet_power_profile", recommended["quiet"]))
+        row = QGridLayout()
+        row.addWidget(QLabel("Gaming"), 0, 0)
+        row.addWidget(self.hardware_gaming_combo, 0, 1)
+        row.addWidget(QLabel("Quiet use"), 1, 0)
+        row.addWidget(self.hardware_quiet_combo, 1, 1)
+        profiles_layout.addLayout(row)
+        self.hardware_gaming_combo.currentTextChanged.connect(self.save_hardware_preferences)
+        self.hardware_quiet_combo.currentTextChanged.connect(self.save_hardware_preferences)
+        actions = QHBoxLayout()
+        gaming = QPushButton("Apply Gaming")
+        gaming.setObjectName("primary")
+        gaming.clicked.connect(lambda: self.apply_hardware_profile("gaming"))
+        quiet = QPushButton("Apply Quiet")
+        quiet.clicked.connect(lambda: self.apply_hardware_profile("quiet"))
+        restore = QPushButton("Restore previous")
+        restore.clicked.connect(self.restore_hardware_profile)
+        actions.addWidget(gaming)
+        actions.addWidget(quiet)
+        actions.addWidget(restore)
+        profiles_layout.addLayout(actions)
+        self.hardware_auto_game_check = QCheckBox("Automatically apply Gaming profile while a detected game is running")
+        self.hardware_auto_game_check.setChecked(bool(self.preferences.get("auto_power_on_game", False)))
+        self.hardware_auto_game_check.toggled.connect(self.save_hardware_preferences)
+        profiles_layout.addWidget(self.hardware_auto_game_check)
+        self.hardware_action_status = QLabel("Automatic switching is off by default. You remain in control.")
+        self.hardware_action_status.setObjectName("muted")
+        self.hardware_action_status.setWordWrap(True)
+        profiles_layout.addWidget(self.hardware_action_status)
+        note = QLabel("Restore is guarded: the Cockpit only restores the saved previous profile when the current profile still matches the one it applied. If you change it manually elsewhere, it will not overwrite your choice.")
+        note.setObjectName("muted")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        self.refresh_hardware_status()
+        return page
+
+    # ---------- GPU Drivers ----------
+    def _make_driver_page(self):
+        page, layout = self._scroll_page(
+            "GPU driver center",
+            "Detect NVIDIA and AMD graphics devices, inspect their bound kernel drivers, and check package updates without installing anything automatically."
+        )
+        hero = QFrame()
+        hero.setObjectName("hero")
+        hero_layout = QVBoxLayout(hero)
+        hero_layout.setContentsMargins(22, 18, 22, 18)
+        eyebrow = QLabel("GRAPHICS STACK  /  CHECK BEFORE YOU UPDATE")
+        eyebrow.setObjectName("eyebrow")
+        title = QLabel("Know what is driving your display.")
+        title.setObjectName("heroTitle")
+        desc = QLabel("Checks installed graphics packages against the current Arch / CachyOS repositories. Driver updates are never applied in the background.")
+        desc.setObjectName("heroSubtitle")
+        desc.setWordWrap(True)
+        hero_layout.addWidget(eyebrow)
+        hero_layout.addWidget(title)
+        hero_layout.addWidget(desc)
+        layout.addWidget(hero)
+
+        status_card, status_layout = self._card(layout)
+        self._section_header(status_layout, "DETECTED GRAPHICS DEVICES", "PCI / kernel driver identification")
+        self.driver_status_label = QLabel("Press Check drivers to scan NVIDIA / AMD packages.")
+        self.driver_status_label.setObjectName("muted")
+        self.driver_status_label.setWordWrap(True)
+        status_layout.addWidget(self.driver_status_label)
+        self.driver_table = QTableWidget(0, 5)
+        self.driver_table.setHorizontalHeaderLabels(["GPU", "PCI ID", "KERNEL DRIVER", "PACKAGE STATUS", "PENDING PACKAGES"])
+        self.driver_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.driver_table.horizontalHeader().setSectionResizeMode(4, QHeaderView.Stretch)
+        for column in range(1, 4):
+            self.driver_table.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeToContents)
+        self.driver_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.driver_table.verticalHeader().setVisible(False)
+        self.driver_table.setMinimumHeight(160)
+        status_layout.addWidget(self.driver_table)
+        actions = QHBoxLayout()
+        self.driver_check_btn = QPushButton("Check drivers now")
+        self.driver_check_btn.setObjectName("primary")
+        self.driver_check_btn.clicked.connect(self.start_driver_scan)
+        self.driver_update_btn = QPushButton("Open full system update")
+        self.driver_update_btn.clicked.connect(self.open_driver_update_terminal)
+        self.driver_update_btn.setEnabled(False)
+        actions.addWidget(self.driver_check_btn)
+        actions.addWidget(self.driver_update_btn)
+        actions.addStretch(1)
+        status_layout.addLayout(actions)
+        self.driver_checked_label = QLabel("Fresh checks use checkupdates when pacman-contrib is installed.")
+        self.driver_checked_label.setObjectName("muted")
+        self.driver_checked_label.setWordWrap(True)
+        status_layout.addWidget(self.driver_checked_label)
+
+        help_card, help_layout = self._card(layout)
+        self._section_header(help_layout, "UPDATE SAFETY")
+        help_text = QLabel(
+            "A green check means a fresh check found no pending updates for the detected vendor's installed graphics packages. "
+            "A warning means package ownership or update freshness could not be confirmed. "
+            "The checker does not use partial upgrades; when updates are found, the action opens a visible terminal for a full system upgrade."
+        )
+        help_text.setObjectName("muted")
+        help_text.setWordWrap(True)
+        help_layout.addWidget(help_text)
+        install_hint = QLabel("For fresh isolated checks install pacman-contrib: sudo pacman -S --needed pacman-contrib")
+        install_hint.setObjectName("muted")
+        install_hint.setWordWrap(True)
+        help_layout.addWidget(install_hint)
+        return page
 
     # ---------- Gaming tools ----------
     def _make_tools(self):
@@ -1115,6 +1634,12 @@ class MainWindow(QMainWindow):
             self.refresh_diagnostics()
         if key == "health":
             self.refresh_optimizations()
+        if key == "sessions":
+            self.refresh_session_history()
+        if key == "hardware":
+            self.refresh_hardware_status()
+        if key == "drivers" and self.driver_result is None:
+            self.start_driver_scan()
 
     # ---------- monitoring ----------
     def refresh_stats(self):
@@ -1200,6 +1725,7 @@ class MainWindow(QMainWindow):
     # ---------- library ----------
     def refresh_games(self):
         self.games, self.scan_errors = steam.discover_games()
+        self._refresh_game_selectors()
         for game in self.games:
             performance.ingest_logs(game.appid, game.name)
         if hasattr(self, "game_grid"):
@@ -1275,6 +1801,7 @@ class MainWindow(QMainWindow):
             tile.launch_requested.connect(self.launch_game_by_appid)
             tile.favorite_requested.connect(self.toggle_favorite_for_appid)
             tile.set_selected(bool(self.selected_game and self.selected_game.appid == game.appid))
+            tile.set_logo(str(game_logos.logo_path(game.appid)) if game_logos.logo_path(game.appid) else None)
             self.game_tiles[game.appid] = tile
             row, column = divmod(index, columns)
             self.game_grid.addWidget(tile, row, column)
@@ -1485,6 +2012,8 @@ class MainWindow(QMainWindow):
         for appid, tile in self.game_tiles.items():
             tile.set_selected(appid == game.appid)
         self.refresh_game_performance(game.appid)
+        self._sync_composer_from_library()
+        self._sync_logo_game(game.appid)
         self.refresh_stats()
 
     def load_aion2_profile(self):
