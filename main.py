@@ -431,7 +431,7 @@ class ArtworkLabel(QLabel):
         self._source_pixmap = None
         self.setObjectName("coverPlaceholder")
         self.setAlignment(Qt.AlignCenter)
-        self.setText("◈\nSTEAM COVER")
+        self.setText("")
         self.setMinimumHeight(150)
         self.setStyleSheet("background:#0b1423;color:#68809e;border:1px solid #24364f;border-radius:10px;font-weight:900;letter-spacing:1px")
 
@@ -569,6 +569,7 @@ class MainWindow(QMainWindow):
         self.driver_result: dict | None = None
         self.gpu_devices = driver_updates.detect_gpus()
         self.driver_worker = None
+        self.clamav_worker = None
         self._session_restore_checked = False
         self.recovered_sessions = game_sessions.recover_orphaned_sessions()
         self._build_ui()
@@ -1731,14 +1732,16 @@ class MainWindow(QMainWindow):
             capture = (
                 "MangoHud is installed. FPS / frametime metrics are saved only if this game's launch options enable MangoHud logging."
                 if shutil.which("mangohud") else
-                "FPS capture unavailable: install MangoHud and enable it in Launch Composer."
+                "FPS capture unavailable: install MangoHud and enable recording in this game’s Library settings."
             )
             if hasattr(self, "session_active_title"):
                 self.session_active_title.setText(title)
                 self.session_active_detail.setText(detail)
                 self.session_capture_detail.setText(capture)
             if hasattr(self, "overview_session_status"):
-                self.overview_session_status.setText(f"Playing {title} · {format_duration(elapsed)} elapsed. {capture}")
+                self.overview_session_status.setText(f"Playing  ·  {title}  ·  {format_duration(elapsed)} elapsed")
+            if hasattr(self, "overview_briefing_detail"):
+                self.overview_briefing_detail.setText(capture)
             if hasattr(self, "side_game_status"):
                 self.side_game_status.setText(f"◉  PLAYING  ·  {title}")
         else:
@@ -1940,7 +1943,7 @@ class MainWindow(QMainWindow):
             title_widget.setText(f"Session saved · {game_name} · {duration}")
             detail_widget.setText(
                 f"{session.get('capture_status', 'No MangoHud metrics captured')}. "
-                "For FPS, 1% lows and frametime, enable local MangoHud recording in Launch Composer before the next session."
+                "For FPS, 1% lows and frametime, enable local MangoHud recording in this game’s Library settings before the next session."
             )
             return
 
@@ -2456,18 +2459,17 @@ class MainWindow(QMainWindow):
             button.style().polish(button)
         if key == "tools":
             self.refresh_tools()
-        if key == "profiles":
+        elif key == "profiles":
             self.refresh_profiles()
-        if key == "performance":
-            self.refresh_diagnostics()
-        if key == "health":
-            self.refresh_optimizations()
-        if key == "sessions":
+        elif key == "performance":
             self.refresh_session_history()
-        if key == "hardware":
+        elif key == "optimize":
             self.refresh_hardware_status()
-        if key == "drivers" and self.driver_result is None:
-            self.start_driver_scan()
+            self.refresh_optimizations()
+        elif key == "system":
+            self.refresh_clamav_status()
+            if self.driver_result is None:
+                self.start_driver_scan()
 
     # ---------- monitoring ----------
     def refresh_stats(self):
@@ -2589,8 +2591,16 @@ class MainWindow(QMainWindow):
                 item.setData(Qt.UserRole, game.appid); self.recent_list.addItem(item)
             if not self.games:
                 self.recent_list.addItem("No Steam games found. Open Steam and rescan.")
+        if hasattr(self, "library_headline"):
+            self.library_headline.setText(f"{len(self.games)} games ready to play.")
+        if hasattr(self, "library_subtitle"):
+            roots = len({str(game.steamapps) for game in self.games})
+            self.library_subtitle.setText(
+                f"{roots} Steam librar{'y' if roots == 1 else 'ies'} · "
+                f"{len(steam.installed_compat_tools())} compatibility tools detected"
+            )
         if hasattr(self, "hero_title"):
-            self.hero_title.setText(f"{len(self.games)} games ready to play.")
+            self.hero_title.setText("Your gaming command center is ready.")
         if hasattr(self, "library_total"):
             self.library_total.set_metric(str(len(self.games)), "Across detected Steam libraries")
             self.library_profiles.set_metric(str(len(self.profile_data.get("games", {}))), "Saved per-game profiles")
@@ -2634,10 +2644,6 @@ class MainWindow(QMainWindow):
             if mode == "With saved profile" and not saved:
                 continue
             if mode == "Tracked performance" and not history:
-                continue
-            if mode == "Custom Proton" and not proton:
-                continue
-            if mode == "AION 2" and game.appid != "141207476":
                 continue
             visible.append((game, bool(history)))
         if not visible:
@@ -2726,8 +2732,7 @@ class MainWindow(QMainWindow):
             self.launch_editor, self.sharpen_check, self.sharpen_value, self.mangohud_check,
             self.gamemode_check, self.ngx_check, self.record_perf_check, self.preset_combo,
             self.proton_combo, self.generate_btn, self.copy_btn, self.save_profile_btn,
-            self.apply_btn, self.launch_game_btn, self.open_game_folder_btn, self.aion2_preset_btn,
-            self.favorite_btn, self.build_profile_btn,
+            self.apply_btn, self.launch_game_btn, self.open_game_folder_btn, self.favorite_btn,
         ]:
             widget.setEnabled(enabled)
         if enabled:
@@ -2808,6 +2813,7 @@ class MainWindow(QMainWindow):
         for appid, tile in self.game_tiles.items():
             tile.set_selected(appid == game.appid)
         self.refresh_game_performance(game.appid)
+        self.refresh_optimizations()
         self.refresh_stats()
 
     def launch_selected_game(self):
