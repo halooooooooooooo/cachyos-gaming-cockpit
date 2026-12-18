@@ -1222,13 +1222,17 @@ class MainWindow(QMainWindow):
         self.session_table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.session_table.verticalHeader().setVisible(False)
         self.session_table.setMinimumHeight(320)
+        self.session_table.itemDoubleClicked.connect(self.show_session_details)
         history_layout.addWidget(self.session_table)
         actions = QHBoxLayout()
         refresh = QPushButton("Refresh history")
         refresh.clicked.connect(self.refresh_session_history)
+        details = QPushButton("View selected details")
+        details.clicked.connect(self.show_session_details)
         folder = QPushButton("Open session data folder")
         folder.clicked.connect(lambda: self.open_local_folder(game_sessions.database_path().parent))
         actions.addWidget(refresh)
+        actions.addWidget(details)
         actions.addWidget(folder)
         actions.addStretch(1)
         history_layout.addLayout(actions)
@@ -1935,8 +1939,54 @@ class MainWindow(QMainWindow):
                         f"RAM average: {self._format_metric(session.get('avg_ram_mb'))} MB\n"
                         f"Capture: {session.get('capture_status', '')}"
                     )
+                if column == 0:
+                    item.setData(Qt.UserRole, int(session["id"]))
                 table.setItem(row, column, item)
         self.refresh_cockpit_briefing()
+
+    def show_session_details(self, item=None):
+        table = getattr(self, "session_table", None)
+        if table is None:
+            return
+        row = item.row() if item is not None else table.currentRow()
+        if row < 0:
+            return
+        first_cell = table.item(row, 0)
+        if first_cell is None:
+            return
+        session_id = first_cell.data(Qt.UserRole)
+        session = next((entry for entry in game_sessions.list_sessions(500) if entry["id"] == session_id), None)
+        if session is None:
+            QMessageBox.information(self, "Session not found", "Refresh the session history and try again.")
+            return
+
+        started = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(session["started_at"]))
+        ended_value = session.get("ended_at")
+        ended = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ended_value)) if ended_value else "Still active"
+        fields = [
+            ("Game", session.get("game_name")),
+            ("Steam AppID", session.get("appid")),
+            ("Started", started),
+            ("Ended", ended),
+            ("Play time", format_duration(session.get("duration_seconds"))),
+            ("Captured samples", session.get("samples")),
+            ("Average FPS", self._format_metric(session.get("avg_fps"))),
+            ("Minimum / maximum FPS", f"{self._format_metric(session.get('min_fps'))} / {self._format_metric(session.get('max_fps'))}"),
+            ("1% low", self._format_metric(session.get("one_percent_low"))),
+            ("0.1% low", self._format_metric(session.get("zero_point_one_percent_low"))),
+            ("Average / p99 frametime", f"{self._format_metric(session.get('avg_frametime_ms'), ' ms')} / {self._format_metric(session.get('p99_frametime_ms'), ' ms')}"),
+            ("GPU / CPU load", f"{self._format_metric(session.get('avg_gpu_load'), '%')} / {self._format_metric(session.get('avg_cpu_load'), '%')}"),
+            ("GPU / CPU temperature max", f"{self._format_metric(session.get('max_gpu_temp'), ' °C')} / {self._format_metric(session.get('max_cpu_temp'), ' °C')}"),
+            ("GPU power avg / max", f"{self._format_metric(session.get('avg_gpu_power_w'), ' W')} / {self._format_metric(session.get('max_gpu_power_w'), ' W')}"),
+            ("Peak VRAM / average RAM", f"{self._format_metric(session.get('peak_vram_mb'), ' MB')} / {self._format_metric(session.get('avg_ram_mb'), ' MB')}"),
+            ("CPU clock avg / max", f"{self._format_metric(session.get('avg_cpu_clock_mhz'))} / {self._format_metric(session.get('max_cpu_clock_mhz'))} MHz"),
+            ("GPU core clock avg / max", f"{self._format_metric(session.get('avg_gpu_clock_mhz'))} / {self._format_metric(session.get('max_gpu_clock_mhz'))} MHz"),
+            ("GPU memory clock avg / max", f"{self._format_metric(session.get('avg_gpu_mem_clock_mhz'))} / {self._format_metric(session.get('max_gpu_mem_clock_mhz'))} MHz"),
+            ("Capture status", session.get("capture_status")),
+            ("MangoHud CSV", session.get("capture_file") or "No capture file linked"),
+        ]
+        body = "\\n".join(f"{label}: {value if value is not None else '—'}" for label, value in fields)
+        QMessageBox.information(self, f"Session details · {session.get('game_name', 'Game')}", body)
 
     def refresh_cockpit_briefing(self):
         title_widget = getattr(self, "overview_briefing_title", None)
