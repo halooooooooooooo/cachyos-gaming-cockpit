@@ -76,9 +76,9 @@ QLabel#heroSubtitle { color: #d2ddf2; font-size: 13px; }
 QLabel#metricValue { color: #f6f8ff; font-size: 26px; font-weight: 900; }
 QLabel#metricCaption { color: #9aabc5; font-size: 10px; font-weight: 850; letter-spacing: 1.4px; }
 QLabel#metricDetail { color: #8192ae; font-size: 11px; }
-QFrame#card, QFrame#toolCard, QFrame#glassPanel, QFrame#softPanel, QFrame#sidebarCard { background: rgba(17, 28, 46, @GLASS_ALPHA@); border: 1px solid rgba(148, 174, 219, 76); border-radius: @RADIUS_MAIN@; }
+QFrame#card, QFrame#toolCard, QFrame#glassPanel, QFrame#softPanel, QFrame#sidebarCard { background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 rgba(30, 45, 72, @GLASS_ALPHA@), stop:1 rgba(12, 20, 37, @GLASS_ALPHA@)); border: 1px solid rgba(148, 174, 219, 100); border-radius: @RADIUS_MAIN@; }
 QFrame#card:hover, QFrame#toolCard:hover, QFrame#glassPanel:hover { border-color: rgba(104, 151, 229, 145); }
-QFrame#hero { background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #152d49, stop:0.52 #21365d, stop:1 #342951); border: 1px solid rgba(130, 164, 226, 135); border-radius: @RADIUS_MAIN@; }
+QFrame#hero { background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #18395b, stop:0.42 #243b68, stop:0.76 #342b5c, stop:1 #1a2947); border: 1px solid rgba(130, 164, 226, 185); border-radius: @RADIUS_MAIN@; }
 QFrame#sidebarCard { background: @PANEL@; border: 1px solid rgba(157, 176, 220, 85); border-radius: @RADIUS_INNER@; }
 QFrame#softPanel:hover { border-color: @PURPLE@; }
 QFrame#commandPanel { background: rgba(24, 34, 60, 220); border: 1px solid rgba(153, 132, 255, 105); border-radius: @RADIUS_MAIN@; }
@@ -87,7 +87,7 @@ QFrame#toolCard { background: rgba(17, 28, 46, 225); }
 QFrame#toolCard[warning="true"] { border-color: #88614b; }
 QFrame#gameTile { background: rgba(17, 28, 46, 238); border: 1px solid rgba(121, 151, 199, 75); border-radius: 14px; }
 QFrame#gameTile:hover { border-color: rgba(109, 159, 244, 185); background: rgba(27, 45, 72, 245); }
-QFrame#gameTile[selected="true"] { border: 2px solid @BLUE@; background: rgba(31, 55, 91, 245); }
+QFrame#gameTile[selected="true"] { border: 2px solid @BLUE@; background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 rgba(40, 81, 137, 250), stop:1 rgba(55, 42, 101, 245)); }
 QLabel#coverPlaceholder { background: rgba(9, 18, 33, 235); color: #7890b2; border: 1px solid rgba(104, 134, 180, 90); border-radius: @RADIUS_INNER@; font-weight: 900; letter-spacing: 1px; }
 QLabel#tileTitle { color: #f3f6ff; font-size: 13px; font-weight: 900; }
 QLabel#tileMeta { color: #91a3c0; font-size: 10px; }
@@ -104,7 +104,7 @@ QPushButton#primary:hover { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, sto
 QPushButton#ghost { background: rgba(12, 21, 37, 125); border: 1px solid rgba(112, 141, 190, 110); }
 QPushButton#nav { text-align: left; background: transparent; border: 1px solid transparent; border-radius: @RADIUS_INNER@; padding: 12px 14px; color: #9aabc6; font-weight: 750; }
 QPushButton#nav:hover { background: rgba(49, 71, 105, 130); color: #f5f8ff; border-color: rgba(113, 147, 202, 65); }
-QPushButton#nav[active="true"] { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 rgba(44, 89, 151, 190), stop:1 rgba(71, 67, 127, 165)); color: #ffffff; border: 1px solid rgba(113, 157, 238, 130); }
+QPushButton#nav[active="true"] { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 rgba(48, 111, 190, 220), stop:0.62 rgba(74, 80, 159, 205), stop:1 rgba(114, 72, 155, 175)); color: #ffffff; border: 1px solid rgba(132, 178, 255, 185); }
 QLineEdit, QPlainTextEdit, QComboBox, QSpinBox { background: rgba(8, 17, 32, 235); border: 1px solid rgba(91, 119, 164, 110); border-radius: @RADIUS_INNER@; padding: 9px; color: #edf3ff; selection-background-color: #315f9d; }
 QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QSpinBox:focus { border-color: @BLUE@; }
 QComboBox::drop-down { border: 0; width: 25px; }
@@ -512,6 +512,7 @@ class MainWindow(QMainWindow):
         self.active_session_baseline: set[str] = set()
         self.session_auto_power_changed = False
         self.driver_result: dict | None = None
+        self.gpu_devices = driver_updates.detect_gpus()
         self.driver_worker = None
         self.logo_preview_svg = ""
         self._session_restore_checked = False
@@ -524,7 +525,14 @@ class MainWindow(QMainWindow):
         self.timer = QTimer(self); self.timer.timeout.connect(self.refresh_stats); self.timer.start(2000)
         self.tool_timer = QTimer(self); self.tool_timer.timeout.connect(self.refresh_tools); self.tool_timer.start(15000)
         self.session_timer = QTimer(self); self.session_timer.timeout.connect(self.poll_game_sessions); self.session_timer.start(5000)
+        self.driver_timer = QTimer(self)
+        self.driver_timer.setInterval(6 * 60 * 60 * 1000)
+        self.driver_timer.timeout.connect(self.start_driver_scan)
+        if self.preferences.get("auto_driver_checks", True):
+            self.driver_timer.start()
+            QTimer.singleShot(3000, self.start_driver_scan)
         QTimer.singleShot(0, self.poll_game_sessions)
+        self.refresh_cockpit_briefing()
 
     # ---------- shared layout helpers ----------
     def _scroll_page(self, title: str, subtitle: str):
@@ -674,6 +682,13 @@ class MainWindow(QMainWindow):
             self.page_map[key] = plugin_page
         for page in self.page_map.values():
             page.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+            for panel in page.findChildren(QFrame):
+                if panel.graphicsEffect() is None and panel.objectName() in {"hero", "card", "glassPanel", "commandPanel", "toolCard"}:
+                    glow = QGraphicsDropShadowEffect(panel)
+                    glow.setBlurRadius(30 if panel.objectName() == "hero" else 22)
+                    glow.setOffset(0, 6)
+                    glow.setColor(QColor(71, 132, 255, 74 if panel.objectName() == "hero" else 48))
+                    panel.setGraphicsEffect(glow)
             self.pages.addWidget(page)
         shell.addWidget(sidebar); shell.addWidget(self.pages, 1)
         self.show_page("overview")
@@ -696,6 +711,10 @@ class MainWindow(QMainWindow):
             "Violet Haze": {"background": "#100b1c", "panel": "#211833", "accent": "#c3a0ff", "blue": "#718cff", "purple": "#e39aff"},
             "Ember": {"background": "#160d0b", "panel": "#2a1918", "accent": "#ffb36b", "blue": "#e87979", "purple": "#c69aff"},
             "Arctic": {"background": "#08121b", "panel": "#142638", "accent": "#79e7f2", "blue": "#6ba8ff", "purple": "#b4a5ff"},
+            "Cyberpunk": {"background": "#0c0618", "panel": "#21102e", "accent": "#ff4fd8", "blue": "#37c9ff", "purple": "#a879ff"},
+            "Emerald Pulse": {"background": "#061612", "panel": "#102a25", "accent": "#6ef5b5", "blue": "#31c7d4", "purple": "#8d9dff"},
+            "Crimson Core": {"background": "#16090e", "panel": "#2b141f", "accent": "#ff718f", "blue": "#ee8b67", "purple": "#bf86ff"},
+            "Obsidian": {"background": "#090b10", "panel": "#181d27", "accent": "#d4e1f5", "blue": "#7fa9ff", "purple": "#b7a2ef"},
         }
         tokens = {**UI_TOKENS, **palettes.get(name, palettes["Midnight Glass"])}
         style = STYLE
@@ -1489,7 +1508,7 @@ class MainWindow(QMainWindow):
         page, layout = self._scroll_page("Settings & safety", "Local preferences, locations and the actions the Cockpit is allowed to take.")
         identity = QFrame(); identity.setObjectName("card"); il = QVBoxLayout(identity); il.setContentsMargins(18, 16, 18, 16)
         self._section_header(il, "Appearance · frosted glass themes")
-        theme_row = QHBoxLayout(); theme_label = QLabel("Cockpit theme"); self.theme_combo = QComboBox(); self.theme_combo.addItems(["Midnight Glass", "Aurora", "Violet Haze", "Ember", "Arctic"]); self.theme_combo.setCurrentText(self.preferences.get("theme", "Midnight Glass")); self.theme_combo.currentTextChanged.connect(self.apply_theme); theme_row.addWidget(theme_label); theme_row.addWidget(self.theme_combo); theme_row.addStretch(1); il.addLayout(theme_row)
+        theme_row = QHBoxLayout(); theme_label = QLabel("Cockpit theme"); self.theme_combo = QComboBox(); self.theme_combo.addItems(["Midnight Glass", "Aurora", "Violet Haze", "Ember", "Arctic", "Cyberpunk", "Emerald Pulse", "Crimson Core", "Obsidian"]); self.theme_combo.setCurrentText(self.preferences.get("theme", "Midnight Glass")); self.theme_combo.currentTextChanged.connect(self.apply_theme); theme_row.addWidget(theme_label); theme_row.addWidget(self.theme_combo); theme_row.addStretch(1); il.addLayout(theme_row)
         self.theme_status = QLabel("Theme preferences are stored locally."); self.theme_status.setObjectName("muted"); il.addWidget(self.theme_status)
         self._section_header(il, "Plugin modules · API v1")
         plugin_status = QLabel(f"{len(self.loaded_plugins)} plugin(s) loaded · {len(self.plugin_errors)} error(s) · {plugin_manager.plugin_directory()}")
