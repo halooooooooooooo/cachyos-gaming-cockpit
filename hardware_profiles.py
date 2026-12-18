@@ -66,7 +66,7 @@ def _read_state(path: Path) -> dict[str, Any]:
         return {}
 
 
-def apply_profile(profile: str, path: Path | None = None) -> tuple[bool, str]:
+def apply_profile(profile: str, path: Path | None = None, automatic: bool = False) -> tuple[bool, str]:
     if profile not in PROFILE_NAMES:
         return False, f"Unsupported power profile: {profile}"
     available = available_profiles()
@@ -90,6 +90,7 @@ def apply_profile(profile: str, path: Path | None = None) -> tuple[bool, str]:
     if actual != profile:
         return False, f"Requested {profile}, but the active profile is {actual or 'unknown'}."
     state["applied"] = profile
+    state["automatic"] = bool(automatic)
     state["last_result"] = actual
     target.parent.mkdir(parents=True, exist_ok=True)
     temp = target.with_suffix(".tmp")
@@ -98,11 +99,13 @@ def apply_profile(profile: str, path: Path | None = None) -> tuple[bool, str]:
     return True, f"Power profile set to {profile}. Previous profile {state['previous']} is saved for restore."
 
 
-def restore_previous(path: Path | None = None) -> tuple[bool, str]:
+def restore_previous(path: Path | None = None, automatic_only: bool = False) -> tuple[bool, str]:
     target = path or state_path()
     state = _read_state(target)
     previous = state.get("previous")
     applied = state.get("applied")
+    if automatic_only and not state.get("automatic"):
+        return False, "No automatic gaming power-profile change is waiting to be restored."
     if previous not in PROFILE_NAMES or applied not in PROFILE_NAMES:
         return False, "No saved Cockpit power-profile change is available to restore."
     current = current_profile()
