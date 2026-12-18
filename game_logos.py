@@ -105,7 +105,7 @@ def generate_svg(game_name: str, style: str = "Neon", palette: str = "Electric b
  <linearGradient id="holo" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="{c1}"/><stop offset=".5" stop-color="#fff"/><stop offset="1" stop-color="{c2}"/></linearGradient>
  <filter id="glow" x="-40%" y="-60%" width="180%" height="220%"><feGaussianBlur stdDeviation="9" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
 </defs>
-<rect width="1200" height="400" rx="30" fill="#0b1220" fill-opacity=".18"/>
+
 {accent_shape}
 <g>{emblem_markup}</g>
 <text x="600" y="238" text-anchor="middle" font-family="Inter, DejaVu Sans, sans-serif" font-size="{size}" font-weight="900" letter-spacing="{letter_spacing}" fill="{fill}" {stroke} {filter_xml}>{title}</text>
