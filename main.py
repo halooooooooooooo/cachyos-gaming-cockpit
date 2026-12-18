@@ -823,6 +823,22 @@ class MainWindow(QMainWindow):
         shortcuts.addStretch(1)
         command_layout.addLayout(shortcuts)
         layout.addWidget(command_card)
+
+        briefing_card = QFrame()
+        briefing_card.setObjectName("commandPanel")
+        briefing_layout = QVBoxLayout(briefing_card)
+        briefing_layout.setContentsMargins(18, 16, 18, 16)
+        self._section_header(briefing_layout, "COCKPIT BRIEFING", "Local performance intelligence · evidence only")
+        self.overview_briefing_title = QLabel("Learning your first session")
+        self.overview_briefing_title.setObjectName("sectionTitle")
+        self.overview_briefing_detail = QLabel(
+            "After a compatible game has run, the Cockpit summarizes recorded performance and suggests what to compare next."
+        )
+        self.overview_briefing_detail.setObjectName("muted")
+        self.overview_briefing_detail.setWordWrap(True)
+        briefing_layout.addWidget(self.overview_briefing_title)
+        briefing_layout.addWidget(self.overview_briefing_detail)
+        layout.addWidget(briefing_card)
         return page
 
     # ---------- Game library ----------
@@ -1916,6 +1932,49 @@ class MainWindow(QMainWindow):
                         f"Capture: {session.get('capture_status', '')}"
                     )
                 table.setItem(row, column, item)
+        self.refresh_cockpit_briefing()
+
+    def refresh_cockpit_briefing(self):
+        title_widget = getattr(self, "overview_briefing_title", None)
+        detail_widget = getattr(self, "overview_briefing_detail", None)
+        if title_widget is None or detail_widget is None:
+            return
+
+        session = game_sessions.latest_session()
+        if not session:
+            title_widget.setText("Listening for your first game session")
+            detail_widget.setText(
+                "Once an installed Steam game is detected, playtime begins automatically. "
+                "Performance insights appear only when MangoHud has written a local capture."
+            )
+            return
+
+        game_name = session.get("game_name", "Unknown game")
+        duration = format_duration(session.get("duration_seconds"))
+        if session.get("avg_fps") is None:
+            title_widget.setText(f"Session saved · {game_name} · {duration}")
+            detail_widget.setText(
+                f"{session.get('capture_status', 'No MangoHud metrics captured')}. "
+                "For FPS, 1% lows and frametime, enable local MangoHud recording in Launch Composer before the next session."
+            )
+            return
+
+        summary = dict(session)
+        summary["samples"] = int(summary.get("samples") or 0)
+        gpu = self.monitor.gpu()
+        assessment = performance.assess_bottleneck(
+            summary,
+            total_vram_mb=(gpu.get("mem_total") if gpu else None),
+        )
+        detail = (
+            f"{duration} played · AVG {self._format_metric(summary.get('avg_fps'))} FPS · "
+            f"1% low {self._format_metric(summary.get('one_percent_low'))} FPS · "
+            f"average frametime {self._format_metric(summary.get('avg_frametime_ms'), ' ms')}. "
+            f"{assessment['title']}: {assessment['detail']} "
+            "This is a cautious pattern, not a hardware diagnosis."
+        )
+        title_widget.setText(f"Latest session · {game_name}")
+        detail_widget.setText(detail)
 
     @staticmethod
     def _format_metric(value, suffix: str = "") -> str:
