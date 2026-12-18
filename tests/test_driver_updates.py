@@ -50,6 +50,22 @@ class DriverUpdateTests(unittest.TestCase):
             self.assertEqual(result["devices"][0]["status"], "update")
             self.assertIn("mesa", result["devices"][0]["updates"])
 
+    def test_amd_kernel_package_updates_are_included(self):
+        gpu = {
+            "vendor": "AMD", "name": "AMD GPU", "pci_id": "0000:03:00.0",
+            "kernel_driver": "amdgpu",
+        }
+        installed = {"mesa": "25.0-1", "linux-cachyos": "6.15.1-1"}
+        with patch.object(driver_updates, "detect_gpus", return_value=[gpu]), \\
+             patch.object(driver_updates, "installed_packages", return_value=installed), \\
+             patch.object(driver_updates, "pending_updates", return_value={
+                 "updates": {"linux-cachyos": "6.15.1-1 → 6.15.2-1"},
+                 "source": "checkupdates", "fresh": True, "error": ""
+             }):
+            result = driver_updates.check_driver_updates()
+            self.assertEqual(result["devices"][0]["status"], "update")
+            self.assertIn("linux-cachyos", result["devices"][0]["updates"])
+
     def test_does_not_mark_an_unexpected_bound_driver_as_current(self):
         gpu = {
             "vendor": "NVIDIA", "name": "NVIDIA GPU", "pci_id": "0000:01:00.0",
