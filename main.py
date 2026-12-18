@@ -2367,77 +2367,270 @@ class MainWindow(QMainWindow):
         if getattr(self, "health_worker", None) and self.health_worker.isRunning():
             return
         self.health_scan_btn.setEnabled(False)
-        self.health_scan_btn.setText("Checking package files…")
-        self.integrity_text.setPlainText(
-            "Running pacman -Qkk verification and collecting system diagnostics…\n"
-            "The Cockpit remains responsive while this runs."
+        self.health_scan_btn.setText("Scanning system…")
+        self.health_scan_title.setText("Checking your system…")
+        self.health_scan_subtitle.setText(
+            "The Cockpit is checking package files, the package database, kernel / GPU events and disk space."
+        )
+        self.health_scan_progress.setVisible(True)
+        self.health_findings_title.setText("Scan in progress")
+        self.health_findings_summary.setText(
+            "The results will be grouped by issue type. One stack trace is shown as one finding, not dozens of log lines."
+        )
+        self.health_finding_count.setText("SCANNING")
+        for item in self.health_check_widgets.values():
+            item["frame"].setProperty("state", "scanning")
+            item["glyph"].setText("◌")
+            item["glyph"].setStyleSheet("color:#77baff;font-size:18px;font-weight:900")
+            item["status"].setText("SCANNING")
+            item["status"].setStyleSheet("color:#77baff;font-size:10px;font-weight:950;letter-spacing:1px")
+            item["detail"].setText(item["default"])
+            item["frame"].style().unpolish(item["frame"])
+            item["frame"].style().polish(item["frame"])
+        self.repair_all_btn.setEnabled(False)
+        self.repair_all_btn.setText("Waiting for scan")
+        self.repair_summary.setText(
+            "Safe repairs will appear here when package-file issues are confirmed. Driver and filesystem findings remain review-only."
         )
         self.health_worker = HealthScanWorker(self.full_system_check.isChecked(), self)
         self.health_worker.completed.connect(self._health_scan_finished)
         self.health_worker.failed.connect(self._health_scan_failed)
         self.health_worker.start()
 
-    def _health_scan_finished(self, result: dict, snapshot: dict):
+    def _set_health_check_state(self, key: str, state: str, detail: str):
+        item = self.health_check_widgets.get(key)
+        if not item:
+            return
+        styles = {
+            "clean": ("✓", "CLEAN", "#65dfb5"),
+            "warning": ("!", "REVIEW", "#f0bd78"),
+            "error": ("×", "ISSUE", "#ff898e"),
+            "critical": ("×", "CRITICAL", "#ff727d"),
+            "unknown": ("—", "UNKNOWN", "#8c9db8"),
+            "scanning": ("◌", "SCANNING", "#77baff"),
+        }
+        glyph, label, color = styles.get(state, styles["unknown"])
+        item["frame"].setProperty("state", state)
+        item["glyph"].setText(glyph)
+        item["glyph"].setStyleSheet(f"color:{color};font-size:18px;font-weight:950")
+        item["status"].setText(label)
+        item["status"].setStyleSheet(f"color:{color};font-size:10px;font-weight:950;letter-spacing:1px")
+        item["detail"].setText(detail)
+        item["frame"].style().unpolish(item["frame"])
+        item["frame"].style().polish(item["frame"])
+
+    def _clear_health_findings(self):
+        while self.health_findings_layout.count():
+            item = self.health_findings_layout.takeAt(0)
+            widget = item.widget()
+            if widget:
+                widget.deleteLater()
+
+    def _render_health_findings(self, findings: list[dict]):
+        self._clear_health_findings()
+        if not findings:
+            clean = QFrame()
+            clean.setObjectName("healthCleanCard")
+            clean_layout = QHBoxLayout(clean)
+            clean_layout.setContentsMargins(15, 13, 15, 13)
+            icon = QLabel("✓")
+            icon.setStyleSheet("color:#64e0b6;font-size:25px;font-weight:950")
+            text_layout = QVBoxLayout()
+            title = QLabel("No issues found in the completed checks")
+            title.setObjectName("sectionTitle")
+            detail = QLabel(
+                "Package files, the package database, current-boot kernel warnings and root storage all look good."
+            )
+            detail.setObjectName("muted")
+            detail.setWordWrap(True)
+            text_layout.addWidget(title)
+            text_layout.addWidget(detail)
+            clean_layout.addWidget(icon)
+            clean_layout.addLayout(text_layout, 1)
+            self.health_findings_layout.addWidget(clean)
+            return
+
+        for finding in findings:
+            severity = finding.get("severity", "warning")
+            palette = {
+                "warning": ("#f0bd78", "WARNING"),
+                "error": ("#ff898e", "ERROR"),
+                "critical": ("#ff727d", "CRITICAL"),
+            }
+            color, label = palette.get(severity, palette["warning"])
+            card = QFrame()
+            card.setObjectName("healthFindingCard")
+            card.setProperty("severity", severity)
+            card_layout = QVBoxLayout(card)
+            card_layout.setContentsMargins(15, 12, 15, 13)
+            card_layout.setSpacing(6)
+            header = QHBoxLayout()
+            category = QLabel(str(finding.get("category", "System")))
+            category.setObjectName("eyebrow")
+            tag = QLabel(label)
+            tag.setStyleSheet(
+                f"background:rgba(0,0,0,45);border:1px solid {color};border-radius:8px;"
+                f"padding:4px 8px;color:{color};font-size:9px;font-weight:950;letter-spacing:1px"
+            )
+            header.addWidget(category)
+            header.addStretch(1)
+            header.addWidget(tag)
+            title = QLabel(str(finding.get("title", "Issue detected")))
+            title.setObjectName("sectionTitle")
+            summary = QLabel(str(finding.get("summary", "")))
+            summary.setObjectName("muted")
+            summary.setWordWrap(True)
+            card_layout.addLayout(header)
+            card_layout.addWidget(title)
+            card_layout.addWidget(summary)
+
+            occurrences = int(finding.get("occurrences", 0) or 0)
+            if occurrences > 1:
+                count = QLabel(f"Observed in {occurrences} distinct log timestamps · repeated stack-trace lines grouped")
+                count.setObjectName("muted")
+                card_layout.addWidget(count)
+            packages = finding.get("packages", [])
+            if packages:
+                package_line = QLabel("Packages:  " + "   ·   ".join(packages))
+                package_line.setStyleSheet("color:#dbe7fa;font-size:11px;font-weight:800")
+                package_line.setWordWrap(True)
+                card_layout.addWidget(package_line)
+            next_step = finding.get("next_step")
+            if next_step:
+                next_label = QLabel("WHAT TO DO  ·  " + str(next_step))
+                next_label.setWordWrap(True)
+                next_label.setStyleSheet("color:#a9bddb;font-size:11px")
+                card_layout.addWidget(next_label)
+            if finding.get("repairable"):
+                repair_hint = QLabel("SAFE ACTION AVAILABLE  ·  Package files can be reinstalled after your confirmation.")
+                repair_hint.setStyleSheet("color:#71dfb7;font-size:10px;font-weight:900")
+                card_layout.addWidget(repair_hint)
+            else:
+                review_hint = QLabel("DIAGNOSTIC ONLY  ·  No automatic system change will be made for this finding.")
+                review_hint.setStyleSheet("color:#d3b88d;font-size:10px;font-weight:850")
+                card_layout.addWidget(review_hint)
+            details = finding.get("details")
+            if details:
+                card.setToolTip(str(details))
+            self.health_findings_layout.addWidget(card)
+
+    def _health_scan_finished(self, result: dict, snapshot: dict, report: dict):
         self.health_result = result
-        self.integrity_status.set_metric(
-            "CLEAN" if result.get("ok") else "REVIEW",
-            result.get("summary", "Scan incomplete"),
-        )
-        self.integrity_text.setPlainText(result.get("details", "No details"))
-        for index in reversed(range(self.repair_checks.count())):
-            item = self.repair_checks.takeAt(index)
-            if item.widget():
-                item.widget().deleteLater()
-        self.repair_package_checks = []
-        for package in result.get("packages", []):
-            checkbox = QCheckBox(package)
-            checkbox.setChecked(True)
-            self.repair_checks.addWidget(checkbox)
-            self.repair_package_checks.append(checkbox)
-        self.repair_btn.setEnabled(bool(self.repair_package_checks))
-        if not self.repair_package_checks:
-            empty = QLabel("No affected packages were reported by this scan.")
-            empty.setObjectName("muted")
-            self.repair_checks.addWidget(empty)
-        boot_errors = next((output for label, rc, output in snapshot["results"] if label == "Recent boot errors"), "")
-        error_lines = [line for line in boot_errors.splitlines() if line.strip() and "no entries" not in line.lower()]
-        self.journal_status.set_metric(str(len(error_lines)), "Recent journal error lines · inspect the report")
-        filesystem = next((output for label, rc, output in snapshot["results"] if label == "Filesystem capacity"), "")
-        root_line = next((line for line in filesystem.splitlines() if line.rstrip().endswith(" /") or " /" in line), "Capacity data unavailable")
-        self.storage_status.set_metric("See report", root_line.strip())
-        report = [f"=== {label} (exit {rc}) ===\n{output}" for label, rc, output in snapshot["results"]]
-        self.system_scan_text.setPlainText("\n\n".join(report))
+        self.health_snapshot = snapshot
+        self.health_report = report
+        self.health_scan_progress.setVisible(False)
         self.health_scan_btn.setEnabled(True)
-        self.health_scan_btn.setText("Run integrity scan")
+        self.health_scan_btn.setText("Scan again")
+        self.health_scan_title.setText(report.get("headline", "Scan complete"))
+        self.health_scan_subtitle.setText(
+            "Scan finished. Review each finding below; only package-file warnings have an automatic reinstall action."
+        )
+
+        checks = report.get("checks", {})
+        for key in ("package_files", "package_database", "kernel", "storage"):
+            item = checks.get(key, {"status": "unknown", "detail": "No result"})
+            self._set_health_check_state(key, item.get("status", "unknown"), item.get("detail", "No result"))
+
+        findings = report.get("findings", [])
+        self._render_health_findings(findings)
+        repairable = report.get("repairable_packages", [])
+        diagnostic_count = report.get("diagnostic_count", 0)
+        self.health_findings_title.setText("What needs attention" if findings else "Everything looks good")
+        if findings:
+            self.health_findings_summary.setText(
+                f"{len(findings)} grouped finding(s) · {len(repairable)} package(s) eligible for safe reinstall · "
+                f"{diagnostic_count} diagnostic-only finding(s)"
+            )
+            self.health_finding_count.setText(f"{len(findings)} FINDING(S)")
+            self.health_finding_count.setStyleSheet(
+                "background:rgba(241,174,100,24);border:1px solid rgba(241,174,100,110);"
+                "border-radius:9px;padding:7px 10px;color:#f0bd78;font-size:10px;font-weight:950"
+            )
+        else:
+            self.health_findings_summary.setText("All completed checks returned clean results.")
+            self.health_finding_count.setText("ALL CLEAR")
+            self.health_finding_count.setStyleSheet(
+                "background:rgba(74,208,166,20);border:1px solid rgba(74,208,166,100);"
+                "border-radius:9px;padding:7px 10px;color:#65dfb5;font-size:10px;font-weight:950"
+            )
+
+        self.repair_packages = list(repairable)
+        self.repair_all_btn.setEnabled(bool(repairable))
+        if repairable:
+            self.repair_all_btn.setText(f"Fix all repairable issues ({len(repairable)})")
+            self.repair_summary.setText(
+                f"{len(repairable)} package(s) have package-managed file warnings and can be reinstalled together. "
+                "Other findings—such as NVIDIA display warnings—are shown for diagnosis and will not be changed automatically."
+            )
+        else:
+            self.repair_all_btn.setText("No safe repairs available")
+            if diagnostic_count:
+                self.repair_summary.setText(
+                    f"{diagnostic_count} finding(s) need diagnosis, not blind reinstall. "
+                    "Kernel / GPU warnings, package-database problems and filesystem events are not included in the automatic repair action."
+                )
+            else:
+                self.repair_summary.setText(
+                    "No package-file repairs are needed. The Cockpit will not make unnecessary system changes."
+                )
+
+        self.system_scan_text.setPlainText(report.get("raw_report", "No technical details available."))
+        if self.system_details_btn.isChecked():
+            self.system_scan_text.setVisible(True)
+        else:
+            self.system_scan_text.setVisible(False)
+        package_db = next(
+            (output for label, _code, output in snapshot.get("results", []) if label == "Package database"),
+            "",
+        )
+        self.system_scan_text.setToolTip(package_db)
 
     def _health_scan_failed(self, message: str):
+        self.health_scan_progress.setVisible(False)
         self.health_scan_btn.setEnabled(True)
-        self.health_scan_btn.setText("Retry integrity scan")
-        QMessageBox.critical(self, "Integrity scan failed", message)
+        self.health_scan_btn.setText("Retry scan")
+        self.health_scan_title.setText("The scan could not finish.")
+        self.health_scan_subtitle.setText(message)
+        self.health_finding_count.setText("SCAN FAILED")
+        self.health_finding_count.setStyleSheet(
+            "background:rgba(255,120,130,22);border:1px solid rgba(255,120,130,100);"
+            "border-radius:9px;padding:7px 10px;color:#ff898e;font-size:10px;font-weight:950"
+        )
+        for key in self.health_check_widgets:
+            self._set_health_check_state(key, "unknown", "No reliable result")
+        QMessageBox.critical(self, "System scan failed", message)
 
-    def repair_selected_packages(self):
-        selected = [
-            checkbox.text() for checkbox in getattr(self, "repair_package_checks", [])
-            if checkbox.isChecked()
-        ]
-        if not selected:
+    def repair_all_safe_issues(self):
+        packages = list(getattr(self, "repair_packages", []))
+        if not packages:
+            QMessageBox.information(self, "Nothing to repair", "The latest completed scan did not identify repairable package files.")
+            return
+        try:
+            command = health_checks.repair_packages_command(packages)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Repair unavailable", str(exc))
             return
         answer = QMessageBox.warning(
             self,
-            "Confirm package reinstall",
-            "Pacman will reinstall the selected packages:\\n\\n"
-            + ", ".join(selected)
-            + "\\n\\nReview the transaction carefully. This repairs package-managed files only; it is not a filesystem repair. Continue?",
+            "Repair all safe package issues?",
+            "The following package(s) will be reinstalled:\n\n"
+            + ", ".join(packages)
+            + "\n\nA visible terminal will open. Review the pacman transaction and approve it there. "
+            "This action only reinstalls package files; it does not modify NVIDIA drivers, the kernel, "
+            "the filesystem or ClamAV. Diagnostic-only findings will remain for review.",
             QMessageBox.Yes | QMessageBox.No,
             QMessageBox.No,
         )
         if answer != QMessageBox.Yes:
             return
         ok, message = health_checks.open_action_terminal(
-            ["sudo", "pacman", "-S", *selected],
-            "Reinstall packages with integrity warnings",
+            command,
+            "Reinstall packages flagged by the integrity scan",
         )
         if ok:
+            self.repair_summary.setText(
+                "Repair terminal opened. Review and approve pacman there; when it finishes, run Scan my system again to verify."
+            )
             QMessageBox.information(self, "Repair terminal opened", message)
         else:
             QMessageBox.warning(self, "Could not start repair", message)
