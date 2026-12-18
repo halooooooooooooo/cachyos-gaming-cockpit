@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
     QLayout, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox,
     QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QGraphicsDropShadowEffect,
     QSlider, QSpinBox, QSplitter, QStackedWidget, QSystemTrayIcon,
-    QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget, QFileDialog,
+    QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget, QFileDialog, QTabWidget,
 )
 
 import profiles
@@ -36,12 +36,12 @@ import plugin_manager
 import game_sessions
 import hardware_profiles
 import driver_updates
-import game_logos
+import security_scanner
 import json
 import shlex
 
 APP_NAME = "CachyOS Gaming Cockpit"
-APP_VERSION = "0.5.0"
+APP_VERSION = "0.6.0"
 
 UI_TOKENS = {
     # Shared visual controls. Edit these values to tune the acrylic look.
@@ -266,6 +266,79 @@ class HealthScanWorker(QThread):
         except Exception as exc:
             self.failed.emit(str(exc))
 
+
+
+class ClamAVScanWorker(QThread):
+    output = Signal(str)
+    completed = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, target: str, parent=None):
+        super().__init__(parent)
+        self.target = target
+
+    def run(self):
+        try:
+            result = security_scanner.run_scan(self.target, self.output.emit)
+            self.completed.emit(result)
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
+class FrametimeGraph(QWidget):
+    """Draw real MangoHud frametime samples with 60/30 FPS reference lines."""
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.samples: list[float] = []
+        self.setMinimumHeight(220)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_samples(self, samples: list[float] | None):
+        self.samples = [float(value) for value in (samples or []) if 0 < float(value) < 10000]
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.fillRect(self.rect(), QColor("#0a1424"))
+        bounds = self.rect().adjusted(42, 18, -18, -30)
+        painter.setPen(QPen(QColor(105, 132, 177, 80), 1))
+        painter.drawRoundedRect(self.rect().adjusted(1, 1, -2, -2), 12, 12)
+        if not self.samples or bounds.width() < 40 or bounds.height() < 40:
+            painter.setPen(QColor("#93a5c1"))
+            painter.drawText(bounds, Qt.AlignCenter, "Select a captured session to inspect frametime.")
+            painter.end()
+            return
+
+        peak = max(self.samples)
+        maximum = max(40.0, min(250.0, peak * 1.12))
+        for value, label in ((16.67, "60 FPS"), (33.33, "30 FPS")):
+            y = bounds.bottom() - (value / maximum) * bounds.height()
+            painter.setPen(QPen(QColor(123, 151, 196, 95), 1, Qt.DashLine))
+            painter.drawLine(bounds.left(), int(y), bounds.right(), int(y))
+            painter.setPen(QColor("#91a4c2"))
+            painter.drawText(4, int(y) - 7, 34, 15, Qt.AlignRight | Qt.AlignVCenter, label)
+
+        path = QPainterPath()
+        denominator = max(1, len(self.samples) - 1)
+        for index, value in enumerate(self.samples):
+            x = bounds.left() + (index / denominator) * bounds.width()
+            y = bounds.bottom() - (min(maximum, value) / maximum) * bounds.height()
+            if index == 0:
+                path.moveTo(x, y)
+            else:
+                path.lineTo(x, y)
+
+        painter.setPen(QPen(QColor("#62cfff"), 2.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        painter.drawPath(path)
+        painter.setPen(QColor("#e6efff"))
+        average = sum(self.samples) / len(self.samples)
+        ordered = sorted(self.samples)
+        p95 = ordered[min(len(ordered) - 1, int(len(ordered) * 0.95))]
+        painter.drawText(12, self.height() - 8, f"{len(self.samples)} samples  ·  avg {average:.2f} ms  ·  p95 {p95:.2f} ms")
+        painter.setPen(QColor("#93a5c1"))
+        painter.drawText(bounds.left(), self.height() - 8, bounds.width(), 16, Qt.AlignRight | Qt.AlignVCenter, "session timeline →")
+        painter.end()
 
 
 class DriverScanWorker(QThread):
