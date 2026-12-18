@@ -50,6 +50,19 @@ class DriverUpdateTests(unittest.TestCase):
             self.assertEqual(result["devices"][0]["status"], "update")
             self.assertIn("mesa", result["devices"][0]["updates"])
 
+    def test_does_not_mark_an_unexpected_bound_driver_as_current(self):
+        gpu = {
+            "vendor": "NVIDIA", "name": "NVIDIA GPU", "pci_id": "0000:01:00.0",
+            "kernel_driver": "nouveau",
+        }
+        with patch.object(driver_updates, "detect_gpus", return_value=[gpu]), \\
+             patch.object(driver_updates, "installed_packages", return_value={"nvidia-utils": "590.10-1"}), \\
+             patch.object(driver_updates, "pending_updates", return_value={
+                 "updates": {}, "source": "checkupdates", "fresh": True, "error": ""
+             }):
+            result = driver_updates.check_driver_updates()
+            self.assertEqual(result["devices"][0]["status"], "unknown")
+
     def test_detects_nvidia_and_amd_from_pci_sysfs(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
