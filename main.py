@@ -1782,44 +1782,98 @@ class MainWindow(QMainWindow):
         table = getattr(self, "session_table", None)
         if table is None:
             return
+        previous_id = None
+        current_row = table.currentRow()
+        if current_row >= 0 and table.item(current_row, 0):
+            previous_id = table.item(current_row, 0).data(Qt.UserRole)
+        table.blockSignals(True)
         table.setRowCount(0)
-        for session in game_sessions.list_sessions(100):
+        rows = game_sessions.list_sessions(100)
+        for session in rows:
             row = table.rowCount()
             table.insertRow(row)
-            started = time.strftime("%b %d %H:%M", time.localtime(session["started_at"]))
+            started = time.strftime("%b %d · %H:%M", time.localtime(session["started_at"]))
             values = [
                 session["game_name"],
                 started,
                 format_duration(session.get("duration_seconds")),
                 self._format_metric(session.get("avg_fps")),
                 self._format_metric(session.get("one_percent_low")),
-                self._format_metric(session.get("zero_point_one_percent_low")),
                 self._format_metric(session.get("avg_frametime_ms"), " ms"),
-                self._format_metric(session.get("p99_frametime_ms"), " ms"),
-                self._format_metric(session.get("avg_gpu_load"), "%"),
-                self._format_metric(session.get("avg_cpu_load"), "%"),
                 self._format_metric(session.get("max_gpu_temp"), " °C"),
-                self._format_metric(session.get("max_cpu_temp"), " °C"),
-                self._format_metric(session.get("avg_gpu_power_w"), " W"),
-                self._format_metric(session.get("peak_vram_mb"), " MB"),
                 session.get("capture_status", ""),
             ]
             for column, value in enumerate(values):
-                item = QTableWidgetItem(str(value))
-                if column == 14 and "captured" not in str(value).lower():
-                    item.setForeground(QColor("#d7ad78"))
-                if column == 14:
-                    item.setToolTip(
-                        f"GPU clock avg/max: {self._format_metric(session.get('avg_gpu_clock_mhz'))} / {self._format_metric(session.get('max_gpu_clock_mhz'))} MHz\n"
-                        f"CPU clock avg/max: {self._format_metric(session.get('avg_cpu_clock_mhz'))} / {self._format_metric(session.get('max_cpu_clock_mhz'))} MHz\n"
-                        f"GPU memory clock avg/max: {self._format_metric(session.get('avg_gpu_mem_clock_mhz'))} / {self._format_metric(session.get('max_gpu_mem_clock_mhz'))} MHz\n"
-                        f"RAM average: {self._format_metric(session.get('avg_ram_mb'))} MB\n"
-                        f"Capture: {session.get('capture_status', '')}"
-                    )
+                cell = QTableWidgetItem(str(value))
                 if column == 0:
-                    item.setData(Qt.UserRole, int(session["id"]))
-                table.setItem(row, column, item)
+                    cell.setData(Qt.UserRole, int(session["id"]))
+                    cell.setToolTip(
+                        f"AppID {session.get('appid')} · {session.get('samples') or 0} telemetry samples"
+                    )
+                if column == 7 and "captured" not in str(value).lower():
+                    cell.setForeground(QColor("#d7ad78"))
+                    cell.setToolTip(str(value))
+                table.setItem(row, column, cell)
+        table.blockSignals(False)
+        if rows:
+            preferred = next(
+                (index for index in range(table.rowCount())
+                 if table.item(index, 0) and table.item(index, 0).data(Qt.UserRole) == previous_id),
+                0,
+            )
+            table.selectRow(preferred)
+        else:
+            self.update_selected_session_graph()
+        if hasattr(self, "performance_info"):
+            if rows:
+                captured = sum(1 for row in rows if row.get("capture_file"))
+                self.performance_info.setText(
+                    f"{len(rows)} game session(s) · {captured} with MangoHud captures. "
+                    "Select any row to see its recorded frame pacing."
+                )
+            else:
+                self.performance_info.setText(
+                    "No game sessions yet. Launch an installed Steam game; enable MangoHud recording in its Library settings for FPS and frametime."
+                )
         self.refresh_cockpit_briefing()
+
+    def update_selected_session_graph(self):
+        graph = getattr(self, "frametime_graph", None)
+        table = getattr(self, "session_table", None)
+        if graph is None or table is None:
+            return
+        row = table.currentRow()
+        if row < 0 or table.item(row, 0) is None:
+            graph.set_samples([])
+            if hasattr(self, "frametime_title"):
+                self.frametime_title.setText("Frame pacing analysis")
+                self.frametime_summary.setText("Choose a session with a recorded MangoHud CSV.")
+            return
+        session_id = table.item(row, 0).data(Qt.UserRole)
+        session = next(
+            (entry for entry in game_sessions.list_sessions(500) if entry["id"] == session_id),
+            None,
+        )
+        if session is None:
+            graph.set_samples([])
+            return
+        samples = performance.frametime_series(session.get("capture_file"))
+        graph.set_samples(samples)
+        self.frametime_title.setText(f"Frame pacing · {session.get('game_name', 'Game')}")
+        if not samples:
+            self.frametime_summary.setText(
+                f"{session.get('capture_status', 'No MangoHud capture linked')}. "
+                "Enable FPS / frametime recording in Game Library before starting the next session."
+            )
+        else:
+            average = sum(samples) / len(samples)
+            ordered = sorted(samples)
+            p95 = ordered[min(len(ordered) - 1, int(len(ordered) * 0.95))]
+            slow_frames = sum(1 for value in samples if value > 33.33)
+            self.frametime_summary.setText(
+                f"{len(samples)} recorded samples · average {average:.2f} ms · p95 {p95:.2f} ms · "
+                f"{slow_frames} samples above 33.3 ms. This is the MangoHud log interval, not a per-frame trace."
+            )
 
     def show_session_details(self, item=None):
         table = getattr(self, "session_table", None)
@@ -2044,12 +2098,157 @@ class MainWindow(QMainWindow):
         else:
             QMessageBox.information(self, "Update terminal opened", message)
 
-    # ---------- system health / repair / optimization ----------
+    # ---------- ClamAV security scanning ----------
+    def refresh_clamav_status(self):
+        if not hasattr(self, "clamav_status"):
+            return
+        installed = bool(security_scanner.clamav_binary())
+        definitions = security_scanner.definitions_available()
+        if not installed:
+            self.clamav_status.setText("ClamAV is not installed · scanning will offer to install it.")
+            self.clamav_scan_btn.setText("Scan folder")
+            self.clamav_update_btn.setEnabled(False)
+        elif not definitions:
+            self.clamav_status.setText("ClamAV installed · virus definitions are missing. Update definitions before scanning.")
+            self.clamav_scan_btn.setText("Scan folder")
+            self.clamav_update_btn.setEnabled(bool(security_scanner.freshclam_binary()))
+        else:
+            self.clamav_status.setText("ClamAV ready · virus definitions found.")
+            self.clamav_scan_btn.setText("Scan selected folder")
+            self.clamav_update_btn.setEnabled(bool(security_scanner.freshclam_binary()))
+        self.clamav_scan_btn.setEnabled(not (self.clamav_worker and self.clamav_worker.isRunning()))
+
+    def save_clamav_path(self, value: str):
+        self.preferences["clamav_scan_path"] = value
+        self.save_preferences()
+
+    def choose_clamav_folder(self):
+        default = self.clamav_path_input.text().strip() or str(Path.home())
+        folder = QFileDialog.getExistingDirectory(self, "Choose a folder for ClamAV", default)
+        if folder:
+            self.clamav_path_input.setText(folder)
+
+    def start_clamav_scan(self):
+        if self.clamav_worker and self.clamav_worker.isRunning():
+            return
+        binary = security_scanner.clamav_binary()
+        if not binary:
+            answer = QMessageBox.question(
+                self,
+                "Install ClamAV?",
+                "ClamAV is not installed. Install the clamav package now?\n\n"
+                "A visible terminal will open so you can review the package transaction.",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            if answer != QMessageBox.Yes:
+                return
+            ok, message = system_tools.open_terminal_command(
+                ["sudo", "pacman", "-S", "--needed", "clamav"],
+                "Install ClamAV",
+            )
+            self.clamav_status.setText(message if ok else "ClamAV installation could not be started: " + message)
+            return
+
+        target = self.clamav_path_input.text().strip()
+        if not target or not Path(target).expanduser().is_dir():
+            target = QFileDialog.getExistingDirectory(
+                self, "Choose a folder to scan with ClamAV", str(Path.home())
+            )
+            if not target:
+                return
+            self.clamav_path_input.setText(target)
+        try:
+            security_scanner.scan_command(target)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Invalid scan folder", str(exc))
+            return
+
+        if not security_scanner.definitions_available():
+            answer = QMessageBox.question(
+                self,
+                "Virus definitions missing",
+                "ClamAV is installed, but no virus database was found. Run freshclam now? "
+                "The scan will start after definitions are updated.",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.Yes,
+            )
+            if answer == QMessageBox.Yes:
+                self.update_clamav_definitions()
+            return
+
+        self.clamav_log.clear()
+        self.clamav_progress.setRange(0, 0)
+        self.clamav_progress.setVisible(True)
+        self.clamav_status.setText(f"Scanning {target}…")
+        self.clamav_scan_btn.setEnabled(False)
+        self.clamav_update_btn.setEnabled(False)
+        self.clamav_worker = ClamAVScanWorker(target, self)
+        self.clamav_worker.output.connect(self.clamav_scan_output)
+        self.clamav_worker.completed.connect(self.clamav_scan_finished)
+        self.clamav_worker.failed.connect(self.clamav_scan_failed)
+        self.clamav_worker.start()
+
+    def clamav_scan_output(self, line: str):
+        self.clamav_log.appendPlainText(line)
+
+    def clamav_scan_finished(self, result: dict):
+        self.clamav_progress.setVisible(False)
+        self.clamav_progress.setRange(0, 100)
+        if result["status"] == "clean":
+            message = f"Scan complete · {result['scanned']} file result(s) · no detections."
+            self.clamav_status.setText(message)
+            self.clamav_status.setStyleSheet("color:#72e0b5;font-weight:850")
+        elif result["status"] == "infected":
+            message = f"Detection reported · {result['infected']} infected file(s) · {result['scanned']} file result(s). No files were changed."
+            self.clamav_status.setText(message)
+            self.clamav_status.setStyleSheet("color:#ffb276;font-weight:850")
+        else:
+            message = f"Scan finished with errors · exit {result['returncode']} · {result['errors']} reported access / scan error(s)."
+            self.clamav_status.setText(message)
+            self.clamav_status.setStyleSheet("color:#e6bd80;font-weight:850")
+        if result.get("output"):
+            self.clamav_log.appendPlainText("")
+            self.clamav_log.appendPlainText(f"--- Scan summary: {message} ---")
+        self.clamav_scan_btn.setEnabled(True)
+        self.refresh_clamav_status()
+
+    def clamav_scan_failed(self, message: str):
+        self.clamav_progress.setVisible(False)
+        self.clamav_progress.setRange(0, 100)
+        self.clamav_status.setText("Scan could not start: " + message)
+        self.clamav_scan_btn.setEnabled(True)
+        self.refresh_clamav_status()
+
+    def update_clamav_definitions(self):
+        if not security_scanner.clamav_binary():
+            QMessageBox.information(self, "ClamAV not installed", "Choose Scan folder and accept the install prompt first.")
+            return
+        freshclam = security_scanner.freshclam_binary()
+        if not freshclam:
+            QMessageBox.warning(self, "freshclam unavailable", "The installed ClamAV package does not expose the freshclam command.")
+            return
+        ok, message = system_tools.open_terminal_command(
+            ["sudo", freshclam],
+            "Update ClamAV virus definitions",
+        )
+        self.clamav_status.setText(
+            "Run the signature update in the visible terminal, then return here and scan again."
+            if ok else "Could not start signature update: " + message
+        )
+        if not ok:
+            QMessageBox.warning(self, "Definition update not started", message)
+
+    # ---------- System integrity scan ----------
     def run_health_scan(self):
         if getattr(self, "health_worker", None) and self.health_worker.isRunning():
             return
-        self.health_scan_btn.setEnabled(False); self.health_scan_btn.setText("Scanning in background…")
-        self.integrity_text.setPlainText("Scanning package manifests and collecting system diagnostics…\nThe Cockpit remains responsive while this runs.")
+        self.health_scan_btn.setEnabled(False)
+        self.health_scan_btn.setText("Checking package files…")
+        self.integrity_text.setPlainText(
+            "Running pacman -Qkk verification and collecting system diagnostics…\n"
+            "The Cockpit remains responsive while this runs."
+        )
         self.health_worker = HealthScanWorker(self.full_system_check.isChecked(), self)
         self.health_worker.completed.connect(self._health_scan_finished)
         self.health_worker.failed.connect(self._health_scan_failed)
@@ -2057,81 +2256,182 @@ class MainWindow(QMainWindow):
 
     def _health_scan_finished(self, result: dict, snapshot: dict):
         self.health_result = result
-        self.integrity_status.set_metric("HEALTHY" if result.get("ok") else "REVIEW", result.get("summary", "Scan incomplete"))
+        self.integrity_status.set_metric(
+            "CLEAN" if result.get("ok") else "REVIEW",
+            result.get("summary", "Scan incomplete"),
+        )
         self.integrity_text.setPlainText(result.get("details", "No details"))
-        for i in reversed(range(self.repair_checks.count())):
-            item = self.repair_checks.takeAt(i)
-            if item.widget(): item.widget().deleteLater()
+        for index in reversed(range(self.repair_checks.count())):
+            item = self.repair_checks.takeAt(index)
+            if item.widget():
+                item.widget().deleteLater()
         self.repair_package_checks = []
         for package in result.get("packages", []):
-            check = QCheckBox(package); check.setChecked(True); self.repair_checks.addWidget(check); self.repair_package_checks.append(check)
+            checkbox = QCheckBox(package)
+            checkbox.setChecked(True)
+            self.repair_checks.addWidget(checkbox)
+            self.repair_package_checks.append(checkbox)
         self.repair_btn.setEnabled(bool(self.repair_package_checks))
         if not self.repair_package_checks:
-            empty = QLabel("No affected packages reported by this scan."); empty.setObjectName("muted"); self.repair_checks.addWidget(empty)
-        boot_errors = next((out for label, rc, out in snapshot["results"] if label == "Recent boot errors"), "")
+            empty = QLabel("No affected packages were reported by this scan.")
+            empty.setObjectName("muted")
+            self.repair_checks.addWidget(empty)
+        boot_errors = next((output for label, rc, output in snapshot["results"] if label == "Recent boot errors"), "")
         error_lines = [line for line in boot_errors.splitlines() if line.strip() and "no entries" not in line.lower()]
-        self.journal_status.set_metric(str(len(error_lines)), "Recent journal error lines · inspect details below")
-        df = next((out for label, rc, out in snapshot["results"] if label == "Filesystem capacity"), "")
-        root_line = next((line for line in df.splitlines() if line.rstrip().endswith(" /") or " /" in line), "Capacity data unavailable")
+        self.journal_status.set_metric(str(len(error_lines)), "Recent journal error lines · inspect the report")
+        filesystem = next((output for label, rc, output in snapshot["results"] if label == "Filesystem capacity"), "")
+        root_line = next((line for line in filesystem.splitlines() if line.rstrip().endswith(" /") or " /" in line), "Capacity data unavailable")
         self.storage_status.set_metric("See report", root_line.strip())
         report = [f"=== {label} (exit {rc}) ===\n{output}" for label, rc, output in snapshot["results"]]
         self.system_scan_text.setPlainText("\n\n".join(report))
-        self.health_scan_btn.setEnabled(True); self.health_scan_btn.setText("Run full scan")
+        self.health_scan_btn.setEnabled(True)
+        self.health_scan_btn.setText("Run integrity scan")
 
     def _health_scan_failed(self, message: str):
-        self.health_scan_btn.setEnabled(True); self.health_scan_btn.setText("Run full scan")
-        QMessageBox.critical(self, "Scan failed", message)
+        self.health_scan_btn.setEnabled(True)
+        self.health_scan_btn.setText("Retry integrity scan")
+        QMessageBox.critical(self, "Integrity scan failed", message)
 
     def repair_selected_packages(self):
-        selected = [c.text() for c in getattr(self, "repair_package_checks", []) if c.isChecked()]
-        if not selected: return
-        answer = QMessageBox.warning(self, "Confirm package reinstall", "This will ask pacman to reinstall these packages:\n\n" + ", ".join(selected) + "\n\nIt does not run fsck or overwrite arbitrary files. Review pacman's transaction in the terminal. Continue?", QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
-        if answer != QMessageBox.Yes: return
-        ok, message = health_checks.open_action_terminal(["sudo", "pacman", "-S", *selected], "Reinstall selected gaming packages")
-        QMessageBox.information(self, "Repair terminal", message) if ok else QMessageBox.warning(self, "Could not start repair", message)
+        selected = [
+            checkbox.text() for checkbox in getattr(self, "repair_package_checks", [])
+            if checkbox.isChecked()
+        ]
+        if not selected:
+            return
+        answer = QMessageBox.warning(
+            self,
+            "Confirm package reinstall",
+            "Pacman will reinstall the selected packages:\\n\\n"
+            + ", ".join(selected)
+            + "\\n\\nReview the transaction carefully. This repairs package-managed files only; it is not a filesystem repair. Continue?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if answer != QMessageBox.Yes:
+            return
+        ok, message = health_checks.open_action_terminal(
+            ["sudo", "pacman", "-S", *selected],
+            "Reinstall packages with integrity warnings",
+        )
+        if ok:
+            QMessageBox.information(self, "Repair terminal opened", message)
+        else:
+            QMessageBox.warning(self, "Could not start repair", message)
 
+    # ---------- One-click game optimization ----------
     def refresh_optimizations(self):
-        if not hasattr(self, "optimization_layout"): return
-        while self.optimization_layout.count():
-            item = self.optimization_layout.takeAt(0)
-            if item.widget(): item.widget().deleteLater()
-        self.optimization_checks = {}
-        for item in health_checks.optimization_candidates():
-            row = QFrame(); row.setObjectName("softPanel"); rl = QHBoxLayout(row); rl.setContentsMargins(12, 9, 12, 9)
-            check = QCheckBox(item["title"]); check.setEnabled(bool(item.get("available"))); check.setToolTip(item["description"])
-            text = QLabel(item["description"]); text.setWordWrap(True); text.setObjectName("muted")
-            column = QVBoxLayout(); column.addWidget(check); column.addWidget(text); rl.addLayout(column, 1)
-            action = QPushButton("Apply selected"); action.setEnabled(bool(item.get("available"))); action.clicked.connect(lambda checked=False, data=item, box=check: self.apply_optimization(data, box))
-            rl.addWidget(action); self.optimization_layout.addWidget(row); self.optimization_checks[item["id"]] = check
-        self.optimization_layout.addStretch(1)
+        title_widget = getattr(self, "optimization_title", None)
+        detail_widget = getattr(self, "optimization_detail", None)
+        action_button = getattr(self, "optimization_apply_btn", None)
+        if title_widget is None or detail_widget is None or action_button is None:
+            return
+        game = self.selected_game
+        if game is None:
+            title_widget.setText("Choose a title in Game Library")
+            detail_widget.setText("The optimizer uses the selected game's own performance history and launch profile.")
+            action_button.setEnabled(False)
+            return
 
-    def apply_optimization(self, item: dict, checkbox: QCheckBox):
-        if not checkbox.isChecked():
-            QMessageBox.information(self, "Select recommendation", "Tick the recommendation first so the action is explicit."); return
-        action = item.get("action")
-        if action == "profile":
-            self.show_page("library"); QMessageBox.information(self, "Per-game GameMode", "Select a game, enable GameMode, then Generate options and save/apply its profile."); return
-        if action == "tools":
-            self.show_page("tools"); QMessageBox.information(self, "Install GameMode", "Install GameMode from Gaming Tools, then use it per game in the library."); return
-        if action == "power":
-            current = (item.get("current") or "").strip()
-            if current == "performance":
-                command = ["powerprofilesctl", "set", "balanced"]; title = "Restore balanced power profile"
-            else:
-                command = ["powerprofilesctl", "set", "performance"]; title = "Set performance power profile"
-            warning = "This can increase power draw, fan noise and temperature. You can switch back to balanced afterward."
-        elif action == "trim":
-            if item.get("current") == "enabled":
-                QMessageBox.information(self, "Already enabled", "The periodic fstrim timer is already enabled."); return
-            command = ["sudo", "systemctl", "enable", "--now", "fstrim.timer"]; title = "Enable periodic SSD TRIM"
-            warning = "This enables the standard weekly SSD TRIM timer. It is storage maintenance, not an FPS optimization."
-        else: return
-        answer = QMessageBox.question(self, title, warning + "\n\nOpen a terminal to review and run the command?", QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
-        if answer != QMessageBox.Yes: return
-        ok, message = health_checks.open_action_terminal(command, title)
-        QMessageBox.information(self, title, message) if ok else QMessageBox.warning(self, title, message)
+        summary = performance.latest_summary(game.appid)
+        gpu = self.monitor.gpu()
+        assessment = performance.assess_bottleneck(
+            summary,
+            total_vram_mb=(gpu.get("mem_total") if gpu else None),
+        )
+        launch = self.launch_editor.toPlainText().lower()
+        has_gamemode = "gamemoderun" in launch
+        available = bool(shutil.which("gamemoderun"))
+        if has_gamemode:
+            title_widget.setText(f"{game.name} · GameMode already enabled")
+            detail_widget.setText(
+                f"{assessment['title']}. The selected game's launch options already include GameMode; no duplicate wrapper will be added. "
+                f"{assessment['detail']}"
+            )
+            action_button.setEnabled(False)
+            action_button.setText("Already enabled")
+        elif not available:
+            title_widget.setText("GameMode is not installed")
+            detail_widget.setText("Install GameMode from Gaming Tools, then return here to apply the per-game wrapper.")
+            action_button.setEnabled(False)
+            action_button.setText("GameMode unavailable")
+        elif assessment["kind"] in {"gpu", "vram"}:
+            title_widget.setText(f"{game.name} · no automatic GPU tweak")
+            detail_widget.setText(
+                f"{assessment['title']}. {assessment['detail']} "
+                "GameMode targets system scheduling and cannot safely change a game's internal graphics settings."
+            )
+            action_button.setEnabled(False)
+            action_button.setText("No safe automatic action")
+        else:
+            title_widget.setText(f"{game.name} · reversible GameMode recommendation")
+            detail_widget.setText(
+                f"{assessment['title']}. {assessment['detail']} "
+                "The action adds gamemoderun to this game's Steam launch command only, asks before applying, and creates a timestamped Steam backup."
+            )
+            action_button.setEnabled(True)
+            action_button.setText("Apply GameMode to this game")
+
+    def apply_gamemode_recommendation(self):
+        if not self.selected_game:
+            QMessageBox.information(self, "Select a game", "Choose a game in Game Library first.")
+            return
+        if not shutil.which("gamemoderun"):
+            QMessageBox.information(self, "GameMode not installed", "Install GameMode from Gaming Tools first.")
+            return
+        if steam.detect_steam_running():
+            QMessageBox.warning(self, "Close Steam first", "Fully exit Steam, including its tray icon, before applying a launch change.")
+            return
+        current = self.launch_editor.toPlainText().strip()
+        if "gamemoderun" in current.lower():
+            self.refresh_optimizations()
+            return
+        self.gamemode_check.setChecked(True)
+        self.generate_launch_options()
+        proposed = self.launch_editor.toPlainText()
+        if "gamemoderun" not in proposed.lower():
+            self.gamemode_check.setChecked(False)
+            return
+        game = self.selected_game
+        answer = QMessageBox.question(
+            self,
+            "Apply GameMode to this game?",
+            f"Add the GameMode wrapper to {game.name}?\\n\\n"
+            "This changes only this game's Steam launch options. A timestamped backup is created and you can remove the wrapper from Game Library later.",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if answer != QMessageBox.Yes:
+            self.gamemode_check.setChecked(False)
+            self.launch_editor.setPlainText(current)
+            return
+        proton = self.proton_combo.currentText().replace(" (not detected)", "")
+        try:
+            backups = steam.write_game_settings(game, proposed, proton)
+        except Exception as exc:
+            self.gamemode_check.setChecked(False)
+            self.launch_editor.setPlainText(current)
+            QMessageBox.critical(self, "Optimization could not be applied", str(exc))
+            return
+        self.profile_data.setdefault("games", {})[game.appid] = {
+            "name": game.name,
+            "launch_options": proposed,
+            "proton_tool": proton,
+            "record_performance": self.record_perf_check.isChecked(),
+        }
+        profiles.save_profiles(self.profile_data)
+        self.launch_editor.setPlainText(proposed)
+        self.library_action_status.setText("GameMode applied with a timestamped backup.")
+        self.refresh_optimizations()
+        QMessageBox.information(
+            self,
+            "GameMode applied",
+            f"Updated {game.name}.\\n\\nBackups:\\n" + "\\n".join(map(str, backups)),
+        )
 
     # ---------- tray/navigation ----------
+    def _setup_tray(self):
+
     def _setup_tray(self):
         if not QSystemTrayIcon.isSystemTrayAvailable(): self.tray = None; return
         self.tray = QSystemTrayIcon(self); self.tray.setToolTip(APP_NAME)
