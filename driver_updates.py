@@ -112,9 +112,7 @@ def _parse_updates(output: str) -> dict[str, str]:
     parsed = {}
     for line in output.splitlines():
         parts = line.split()
-        if len(parts) >= 3 and parts[1] not in {"->"}:
-            # checkupdates normally prints: package old-version -> new-version.
-            continue
+        # checkupdates normally prints: package old-version -> new-version.
         if len(parts) >= 4 and parts[2] == "->":
             parsed[parts[0]] = f"{parts[1]} → {parts[3]}"
         elif len(parts) >= 2:
