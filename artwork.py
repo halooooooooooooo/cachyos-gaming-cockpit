@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Iterable
 
 
-SUPPORTED_IMAGES = (".png", ".jpg", ".jpeg", ".webp", ".ico", ".svg", ".xpm")
+SUPPORTED_IMAGES = (".png", ".jpg", ".jpeg", ".webp", ".ico", ".svg", ".xpm", ".gif")
 MAX_EXE_BYTES = 160 * 1024 * 1024
 
 
@@ -57,13 +57,13 @@ def _resolve_icon_value(value: str, icon_dirs: Iterable[Path] | None = None) -> 
     raw = (value or "").strip()
     if not raw:
         return None
+    if raw.startswith("file://"):
+        local = Path(raw[7:]).expanduser()
+        return local if local.is_file() else None
     candidate = Path(raw).expanduser()
     if candidate.is_absolute() and candidate.is_file() and candidate.suffix.lower() in SUPPORTED_IMAGES:
         return candidate
     key = candidate.name
-    if key.startswith("file://"):
-        local = Path(key[7:])
-        return local if local.is_file() else None
     stems = [key] if Path(key).suffix else [key + suffix for suffix in SUPPORTED_IMAGES]
     for directory in icon_dirs or _icon_dirs():
         for name in stems:
