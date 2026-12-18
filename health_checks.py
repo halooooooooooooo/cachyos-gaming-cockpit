@@ -18,35 +18,78 @@ def run(args: list[str], timeout: int = 30) -> tuple[int, str]:
         return 1, str(exc)
 
 
+def _integrity_warnings(output: str) -> dict[str, list[str]]:
+    """Collect pacman -Qkk warnings keyed by owning package."""
+    import re
+    found: dict[str, list[str]] = {}
+    for line in (output or "").splitlines():
+        match = re.match(r"^warning:\s+([^:\s]+):\s+(.+)$", line.strip(), re.I)
+        if match:
+            found.setdefault(match.group(1), []).append(match.group(2).strip())
+    return found
+
+
 def scan_integrity(full_system: bool = False) -> dict:
-    """Verify package-managed file presence. This is not an offline filesystem fsck."""
+    """Verify package-managed files with pacman -Qkk; this is not a filesystem fsck."""
     if not shutil.which("pacman"):
-        return {"ok": False, "summary": "pacman not found", "packages": [], "details": "This scan is designed for Arch/CachyOS."}
+        return {"ok": False, "summary": "pacman not found", "packages": [], "details": "This scan is designed for Arch/CachyOS.", "checked": []}
+
     if full_system:
-        rc, output = run(["pacman", "-Qk"], 240)
+        rc, output = run(["pacman", "-Qkk"], 300)
         if rc not in (0, 1):
-            return {"ok": False, "summary": "Full package scan could not complete", "packages": [], "details": output}
-        import re
-        matches = re.findall(r"^([^:\s]+):\s+\d+\s+total files,\s+([1-9]\d*)\s+missing files?", output, re.I | re.M)
-        affected = sorted({name for name, _count in matches})
-        checked = []
+            return {"ok": False, "summary": "Full package integrity scan could not complete", "packages": [], "details": output, "checked": []}
+        warnings = _integrity_warnings(output)
         try:
-            _, listed = run(["pacman", "-Qq"], 20); checked = listed.splitlines()
-        except Exception: pass
-        return {"ok": not affected, "summary": f"Full scan · {len(checked)} installed packages · {len(affected)} with missing-file warnings", "packages": affected, "checked": checked, "details": output or "No missing files reported."}
+            list_rc, listed = run(["pacman", "-Qq"], 20)
+            checked = listed.splitlines() if list_rc == 0 else []
+        except Exception:
+            checked = []
+        affected = sorted(warnings)
+        details = "\\n".join(
+            f"{package}:\\n" + "\\n".join(f"  • {warning}" for warning in warnings[package])
+            for package in affected
+        ) or "No package-managed file warnings were reported."
+        return {
+            "ok": not affected,
+            "summary": f"Full integrity scan · {len(checked)} installed packages · {len(affected)} with file warnings",
+            "packages": affected,
+            "checked": checked,
+            "warnings": warnings,
+            "details": details,
+        }
+
     code, installed = run(["pacman", "-Qq"], 15)
     if code != 0:
-        return {"ok": False, "summary": "Could not read installed package database", "packages": [], "details": installed}
+        return {"ok": False, "summary": "Could not read installed package database", "packages": [], "details": installed, "checked": []}
     names = set(installed.splitlines())
-    checked, damaged, missing = [], [], []
+    checked, warnings, failures = [], {}, []
     for package in GAMING_PACKAGES:
-        if package not in names: continue
+        if package not in names:
+            continue
         checked.append(package)
-        rc, output = run(["pacman", "-Qk", package], 15)
-        if rc != 0 or "warning:" in output.lower() or __import__("re").search(r"[1-9]\d* missing files?", output.lower()):
-            damaged.append(package); missing.append(output or f"Verification returned status {rc}")
-    detail = "\n".join(missing) if missing else "No missing files reported for the installed gaming packages checked."
-    return {"ok": not damaged, "summary": f"Gaming stack · checked {len(checked)} packages · {len(damaged)} with reported missing files", "packages": damaged, "checked": checked, "details": detail}
+        rc, output = run(["pacman", "-Qkk", package], 30)
+        package_warnings = _integrity_warnings(output)
+        if package_warnings:
+            warnings.update(package_warnings)
+        elif rc not in (0, 1):
+            failures.append(f"{package}: verification command failed (exit {rc})\\n{output}")
+    damaged = sorted(warnings)
+    details = "\\n".join(
+        f"{package}:\\n" + "\\n".join(f"  • {warning}" for warning in warnings[package])
+        for package in damaged
+    )
+    if failures:
+        details = (details + "\\n\\n" if details else "") + "\\n".join(failures)
+    if not details:
+        details = "No package-managed file warnings were reported for the installed gaming packages checked."
+    return {
+        "ok": not damaged and not failures,
+        "summary": f"Gaming stack · checked {len(checked)} packages · {len(damaged)} with file warnings",
+        "packages": damaged,
+        "checked": checked,
+        "warnings": warnings,
+        "details": details,
+    }
 
 
 def system_snapshot() -> dict:
