@@ -56,6 +56,27 @@ class PackageIntegrityTests(unittest.TestCase):
         self.assertFalse(findings[0]["repairable"])
         self.assertIn("does not establish", findings[0]["summary"])
 
+    def test_tainted_marker_does_not_duplicate_specific_nvidia_warning(self):
+        output = (
+            "2026-12-17T22:27:37-08:00 kernel: __nv_drm_handle_flip_event [nvidia_drm]\n"
+            "2026-12-17T22:27:37-08:00 kernel: Tainted: G W O\n"
+        )
+        findings = health_checks.classify_kernel_events(output)
+        self.assertEqual([item["id"] for item in findings], ["nvidia-drm-flip"])
+
+    def test_unreadable_kernel_journal_is_unknown_not_clean(self):
+        snapshot = {
+            "results": [
+                ("Package database", 0, "No database errors have been found!"),
+                ("Recent kernel warnings", 1, "Failed to read journal"),
+                ("Filesystem capacity", 0, "Filesystem Size Used Avail Use% Mounted on\\n/dev/root 100G 10G 90G 10% /"),
+            ],
+            "kernel_findings": [],
+        }
+        result = {"ok": True, "complete": True, "summary": "Clean", "packages": [], "checked": ["steam"]}
+        report = health_checks.build_scan_report(result, snapshot)
+        self.assertEqual(report["checks"]["kernel"]["status"], "unknown")
+
     def test_repeated_nvidia_warning_at_two_times_counts_two_events(self):
         output = (
             "2026-12-17T22:27:37-08:00 kernel: __nv_drm_handle_flip_event [nvidia_drm]\n"
