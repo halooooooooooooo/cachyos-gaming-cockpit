@@ -23,9 +23,20 @@ def _integrity_warnings(output: str) -> dict[str, list[str]]:
     import re
     found: dict[str, list[str]] = {}
     for line in (output or "").splitlines():
-        match = re.match(r"^warning:\s+([^:\s]+):\s+(.+)$", line.strip(), re.I)
+        stripped = line.strip()
+        match = re.match(r"^warning:\s+([^:\s]+):\s+(.+)$", stripped, re.I)
         if match:
             found.setdefault(match.group(1), []).append(match.group(2).strip())
+            continue
+        summary = re.match(
+            r"^([^:\s]+):\s+\d+\s+total files,\s+(\d+)\s+(missing|altered) files?$",
+            stripped,
+            re.I,
+        )
+        if summary and int(summary.group(2)) > 0:
+            count = int(summary.group(2))
+            category = summary.group(3).lower()
+            found.setdefault(summary.group(1), []).append(f"{count} {category} file(s)")
     return found
 
 
