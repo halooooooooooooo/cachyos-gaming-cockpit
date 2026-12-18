@@ -1,14 +1,19 @@
 # CachyOS Gaming Cockpit
 
-**Version 0.4.1** — a local-first gaming control center for CachyOS / Arch Linux and KDE Plasma.
+**Version 0.5.0** — a local-first gaming control center for CachyOS / Arch Linux and KDE Plasma.
 
-## What's new in v0.4.1
+## What's new in v0.5.0
 
-- Fixed tab-switch rendering by isolating each built-in page in its own opaque host and scroll area; removed the full-page opacity layer that could leave overlapping page contents on some Qt/Plasma setups.
-- Reworked the UI into a dark frosted-acrylic style with electric-blue actions, violet customization accents, emerald health states, clearer split panels, and better scroll/splitter sizing.
-- Added shared UI tokens for background/panel/accent colors, acrylic opacity, card corner radii, and shadow softness. Existing controls, profile actions and game settings remain in place.
+- Added a per-game Launch Options Composer with GameMode, MangoHud, local capture, sharpening, NGX, DLSS preset and Proton selections. Generated commands remain editable and are only saved or applied when explicitly requested.
+- Added Game Logo Studio with offline SVG wordmarks, eight styles, six palettes, emblem choices, import, per-game assignment, and SVG / transparent PNG export.
+- Added automatic process-aware Steam game session tracking. The Cockpit starts a session only after a running process matches an installed Steam game AppID or installation / Proton path; the Steam client itself is ignored.
+- Added background MangoHud CSV session summaries for average FPS, 1% and 0.1% lows, min/max FPS, average and p99 frametime, GPU / CPU load and temperatures, GPU power, VRAM, RAM and available clock data. Missing metrics remain blank; original captures stay local.
+- Added configurable Gaming and Quiet power profiles through power-profiles-daemon, with previous-state restoration. Automatic gaming power switching is off by default and can be enabled separately.
+- Added NVIDIA / AMD PCI detection and a GPU Driver Center. Fresh package checks use pacman-contrib checkupdates; green CURRENT status appears only when a fresh check found no pending updates for identified vendor packages. Updates are never silently installed.
+- Added dedicated command-center pages, a scrollable sidebar and a live game-session indicator on Overview.
+- Expanded MangoHud metric persistence with SQLite schema migrations that preserve previously recorded performance history.
 
-## What's included from v0.4.0
+## What's included from v0.4.1
 
 - Premium Steam library grid with locally cached cover artwork, search, favorites, launch shortcuts and game-profile selection.
 - Opt-in, per-game MangoHud CSV capture for FPS, 1% lows, frametimes, GPU load, VRAM and temperatures. Summaries are stored in a local SQLite database; online uploads are disabled.
@@ -48,6 +53,14 @@ Install runtime dependencies:
 sudo pacman -S --needed python pyside6
 ```
 
+For fresh isolated NVIDIA / AMD graphics package checks, also install `pacman-contrib`:
+
+```fish
+sudo pacman -S --needed pacman-contrib
+```
+
+Without `checkupdates`, the Driver Center may show status as unknown rather than claim that a possibly stale package database is current.
+
 ## Install / update
 
 Extract the ZIP and run:
@@ -78,7 +91,7 @@ Launch:
 
 ## Telemetry notes
 
-CPU and RAM are read from Linux `/proc`. NVIDIA metrics are read with `nvidia-smi`. The app samples every two seconds. Per-game FPS and frametime history is imported only from opt-in MangoHud CSV captures; unavailable values are never estimated. Sparkline graphs show recent live hardware samples collected since the Cockpit was opened.
+CPU and RAM are read from Linux `/proc`. NVIDIA metrics are read with `nvidia-smi`. The app samples every two seconds. Playtime starts only after an installed Steam game process is positively matched. FPS / frametime and hardware session metrics come from MangoHud CSV captures written while the game is running; they are available only when MangoHud was injected into that game's launch command. No missing values are estimated. Sparkline graphs show recent live hardware samples collected since the Cockpit was opened.
 
 ## Uninstall
 
