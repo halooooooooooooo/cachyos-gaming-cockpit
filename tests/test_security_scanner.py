@@ -20,6 +20,10 @@ class ClamAVScannerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             security_scanner.scan_command("/", binary="/usr/bin/clamscan")
 
+    def test_protected_pseudo_filesystem_children_are_blocked(self):
+        with self.assertRaises(ValueError):
+            security_scanner.scan_command("/proc/sys", binary="/usr/bin/clamscan")
+
     def test_missing_binary_is_reported(self):
         with tempfile.TemporaryDirectory() as folder:
             with patch.object(security_scanner, "clamav_binary", return_value=None):
