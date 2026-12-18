@@ -2434,8 +2434,6 @@ class MainWindow(QMainWindow):
 
     # ---------- tray/navigation ----------
     def _setup_tray(self):
-
-    def _setup_tray(self):
         if not QSystemTrayIcon.isSystemTrayAvailable(): self.tray = None; return
         self.tray = QSystemTrayIcon(self); self.tray.setToolTip(APP_NAME)
         menu = QMenu(); show = QAction("Open Gaming Cockpit", self); show.triggered.connect(self.showNormal); menu.addAction(show)
