@@ -209,6 +209,7 @@ def classify_kernel_events(output: str) -> list[dict]:
     ]
 
     findings = []
+    covered_timestamps: set[str] = set()
     for item in patterns:
         matched_lines = [
             line for line in lines
@@ -216,9 +217,27 @@ def classify_kernel_events(output: str) -> list[dict]:
         ]
         if not matched_lines:
             continue
+
+        # The "Tainted: W" marker is part of many stack traces. Once a more
+        # specific driver/storage/kernel fault has claimed that timestamp,
+        # do not create a second generic warning for the same incident.
+        if item["id"] == "kernel-warning":
+            filtered = []
+            for line in matched_lines:
+                timestamp = _event_timestamp(line)
+                if timestamp and timestamp in covered_timestamps:
+                    continue
+                if not timestamp and findings:
+                    continue
+                filtered.append(line)
+            matched_lines = filtered
+            if not matched_lines:
+                continue
+
         timestamps = {_event_timestamp(line) for line in matched_lines}
         timestamps.discard(None)
         occurrences = len(timestamps) if timestamps else 1
+        covered_timestamps.update(timestamps)
         findings.append({
             "id": item["id"],
             "severity": item["severity"],
@@ -296,6 +315,7 @@ def build_scan_report(integrity: dict, snapshot: dict) -> dict:
             "repairable": False,
         })
 
+    kernel_rc, _kernel_output = results.get("Recent kernel warnings", (127, ""))
     kernel_events = snapshot.get("kernel_findings", [])
     findings.extend(kernel_events)
 
@@ -328,7 +348,7 @@ def build_scan_report(integrity: dict, snapshot: dict) -> dict:
 
     package_status = "warning" if package_warnings else ("clean" if package_ok else "unknown")
     database_status = "clean" if db_clean else "error"
-    kernel_status = "warning" if kernel_events else "clean"
+    kernel_status = "warning" if kernel_events else ("clean" if kernel_rc == 0 else "unknown")
     repairable_packages = sorted({
         str(package) for package in package_warnings
         if package in set(integrity.get("checked", []))
@@ -353,7 +373,7 @@ def build_scan_report(integrity: dict, snapshot: dict) -> dict:
             "package_database": {"status": database_status, "detail": "Pacman database metadata"},
             "kernel": {
                 "status": kernel_status,
-                "detail": f"{len(kernel_events)} grouped warning type(s)" if kernel_events else "No kernel warnings in the current boot journal",
+                "detail": f"{len(kernel_events)} grouped warning type(s)" if kernel_events else ("No kernel warnings in the current boot journal" if kernel_rc == 0 else "Kernel journal could not be read"),
             },
             "storage": {
                 "status": storage_status,
