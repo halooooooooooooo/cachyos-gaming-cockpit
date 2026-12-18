@@ -323,9 +323,9 @@ def _main_executables(game_path: Path, game_name: str) -> list[Path]:
                 exact = int(bool(name) and (stem == name or name in stem or stem in name))
                 depth = len(relative.parts)
                 candidates.append((exact, size, path))
-                if len(candidates) >= 120:
+                if len(candidates) >= 24:
                     break
-            if len(candidates) >= 120:
+            if len(candidates) >= 24:
                 break
     except OSError:
         return []
@@ -350,7 +350,7 @@ def resolve_game_icon(appid: str, game_name: str = "", game_path: Path | str | N
         except OSError:
             return source
     if game_path:
-        for executable in _main_executables(Path(game_path), game_name):
+        for executable in _main_executables(Path(game_path), game_name)[:8]:
             target = cache_dir() / f"{appid}.ico"
             extracted = extract_exe_icon(executable, target)
             if extracted:
