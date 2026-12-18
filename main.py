@@ -11,15 +11,15 @@ import sys
 import time
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, QSize, QPropertyAnimation, QEasingCurve, QThread, Signal, QObject, QRunnable, QThreadPool
+from PySide6.QtCore import Qt, QTimer, QSize, QThread, Signal, QObject, QRunnable, QThreadPool
 from PySide6.QtGui import (
     QAction, QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap,
 )
 from PySide6.QtWidgets import (
     QApplication, QAbstractItemView, QCheckBox, QComboBox, QFormLayout,
     QFrame, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
-    QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox,
-    QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QGraphicsDropShadowEffect, QGraphicsOpacityEffect,
+    QLayout, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox,
+    QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QGraphicsDropShadowEffect,
     QSlider, QSpinBox, QSplitter, QStackedWidget, QSystemTrayIcon,
     QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget, QFileDialog,
 )
@@ -36,71 +36,96 @@ import json
 import shlex
 
 APP_NAME = "CachyOS Gaming Cockpit"
-APP_VERSION = "0.4.0"
+APP_VERSION = "0.4.1"
+
+UI_TOKENS = {
+    # Shared visual controls. Edit these values to tune the acrylic look.
+    "background": "#080d18",
+    "panel": "#111c2e",
+    "accent": "#4de0c6",
+    "blue": "#477ff4",
+    "purple": "#ba96ff",
+    "main_radius": "16px",
+    "inner_radius": "10px",
+    "glass_alpha": "218",
+    "shadow_blur": 26,
+    "shadow_alpha": 100,
+}
 
 STYLE = r"""
 * { font-family: Inter, "Noto Sans", sans-serif; }
-QMainWindow, QWidget#root { background: #080d18; color: #edf3ff; }
+QMainWindow, QWidget#root, QWidget#pageHost, QStackedWidget#pageStack { background: @BACKGROUND@; color: #edf3ff; }
 QWidget { color: #edf3ff; font-size: 13px; }
-QFrame#sidebar { background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #101a2c, stop:1 #0b1220); border-right: 1px solid #1e2b41; }
+QWidget#pageContent { background: transparent; }
+QScrollArea#pageScroll, QScrollArea#pageScroll > QWidget > QWidget { background: transparent; border: 0; }
+QFrame#sidebar { background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #121d32, stop:1 @BACKGROUND@); border-right: 1px solid rgba(131, 159, 207, 55); }
 QLabel#brand { color: #f5f8ff; font-size: 19px; font-weight: 900; letter-spacing: 1px; }
-QLabel#brandSub { color: #7d91b0; font-size: 10px; font-weight: 800; letter-spacing: 2px; }
+QLabel#brandSub { color: #8194b4; font-size: 10px; font-weight: 800; letter-spacing: 2px; }
 QLabel#pageTitle { font-size: 29px; font-weight: 900; color: #f4f7ff; }
-QLabel#pageSubtitle { color: #91a2bd; font-size: 13px; }
-QLabel#muted { color: #8495b0; }
-QLabel#eyebrow { color: #81e6d0; font-size: 10px; font-weight: 900; letter-spacing: 2px; }
+QLabel#pageSubtitle { color: #9aabc5; font-size: 13px; }
+QLabel#muted { color: #899bb7; }
+QLabel#eyebrow { color: @ACCENT@; font-size: 10px; font-weight: 900; letter-spacing: 2px; }
 QLabel#sectionTitle { color: #f2f6ff; font-size: 15px; font-weight: 850; }
 QLabel#heroTitle { color: white; font-size: 27px; font-weight: 900; }
 QLabel#heroSubtitle { color: #d2ddf2; font-size: 13px; }
 QLabel#metricValue { color: #f6f8ff; font-size: 26px; font-weight: 900; }
-QLabel#metricCaption { color: #92a3bf; font-size: 10px; font-weight: 850; letter-spacing: 1.4px; }
-QLabel#metricDetail { color: #7387a5; font-size: 11px; }
-QFrame#card { background: rgba(18, 29, 49, 224); border: 1px solid rgba(125, 157, 202, 72); border-radius: 16px; }
-QFrame#card:hover { border-color: #365273; }
-QFrame#hero { background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #173b54, stop:0.52 #263b67, stop:1 #432e67); border: 1px solid #44648e; border-radius: 21px; }
-QFrame#sidebarCard { background: #13223a; border: 1px solid #263c5b; border-radius: 13px; }
-QFrame#toolCard { background: rgba(17, 28, 47, 224); border: 1px solid rgba(125, 157, 202, 76); border-radius: 15px; }
-QFrame#toolCard[warning="true"] { border-color: #76533f; }
-QFrame#gameTile { background: rgba(17, 28, 47, 235); border: 1px solid #293c58; border-radius: 15px; }
-QFrame#gameTile:hover { border-color: #55749d; background: #14233a; }
-QFrame#gameTile[selected="true"] { border: 2px solid #4de0c6; background: #162d3e; }
-QLabel#coverPlaceholder { background: #0b1423; color: #68809e; border: 1px solid #24364f; border-radius: 10px; font-weight: 900; letter-spacing: 1px; }
+QLabel#metricCaption { color: #9aabc5; font-size: 10px; font-weight: 850; letter-spacing: 1.4px; }
+QLabel#metricDetail { color: #8192ae; font-size: 11px; }
+QFrame#card, QFrame#toolCard, QFrame#glassPanel, QFrame#softPanel, QFrame#sidebarCard { background: rgba(17, 28, 46, @GLASS_ALPHA@); border: 1px solid rgba(148, 174, 219, 76); border-radius: @RADIUS_MAIN@; }
+QFrame#card:hover, QFrame#toolCard:hover, QFrame#glassPanel:hover { border-color: rgba(104, 151, 229, 145); }
+QFrame#hero { background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #152d49, stop:0.52 #21365d, stop:1 #342951); border: 1px solid rgba(130, 164, 226, 135); border-radius: @RADIUS_MAIN@; }
+QFrame#sidebarCard { background: rgba(25, 39, 64, 225); border-radius: @RADIUS_INNER@; }
+QFrame#toolCard { background: rgba(17, 28, 46, 225); }
+QFrame#toolCard[warning="true"] { border-color: #88614b; }
+QFrame#gameTile { background: rgba(17, 28, 46, 238); border: 1px solid rgba(121, 151, 199, 75); border-radius: 14px; }
+QFrame#gameTile:hover { border-color: rgba(109, 159, 244, 185); background: rgba(27, 45, 72, 245); }
+QFrame#gameTile[selected="true"] { border: 2px solid @BLUE@; background: rgba(31, 55, 91, 245); }
+QLabel#coverPlaceholder { background: rgba(9, 18, 33, 235); color: #7890b2; border: 1px solid rgba(104, 134, 180, 90); border-radius: @RADIUS_INNER@; font-weight: 900; letter-spacing: 1px; }
 QLabel#tileTitle { color: #f3f6ff; font-size: 13px; font-weight: 900; }
-QLabel#tileMeta { color: #8195b3; font-size: 10px; }
-QFrame#softPanel { background: rgba(14, 23, 39, 218); border: 1px solid rgba(125, 157, 202, 65); border-radius: 13px; }
-QFrame#glassPanel { background: rgba(20, 31, 54, 218); border: 1px solid rgba(160, 185, 230, 90); border-radius: 18px; }
+QLabel#tileMeta { color: #91a3c0; font-size: 10px; }
 QLabel#bigNumber { font-size: 31px; font-weight: 950; color: #f4f7ff; }
-QPushButton#chip { background: rgba(38, 55, 83, 180); border: 1px solid rgba(130, 158, 203, 85); border-radius: 14px; padding: 7px 12px; }
-QPushButton { background: #1b2a42; border: 1px solid #304663; border-radius: 10px; padding: 9px 14px; color: #eaf1ff; font-weight: 750; }
-QPushButton:hover { background: #263a59; border-color: #55749d; }
-QPushButton:pressed { background: #142238; }
-QPushButton:disabled { color: #62728a; background: #121c2b; border-color: #202c3d; }
-QPushButton#primary { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #24bba9, stop:1 #477ff4); border: 0; color: #07121d; font-weight: 900; }
-QPushButton#primary:hover { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #43d5c1, stop:1 #6698ff); }
-QPushButton#ghost { background: transparent; border: 1px solid #30425d; }
-QPushButton#nav { text-align: left; background: transparent; border: 0; border-radius: 10px; padding: 12px 14px; color: #96a8c4; font-weight: 750; }
-QPushButton#nav:hover { background: #17263d; color: #f5f8ff; }
-QPushButton#nav[active="true"] { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #1e4f61, stop:1 #25375e); color: #a7f5e8; border-left: 3px solid #4fe2c6; }
-QLineEdit, QPlainTextEdit, QComboBox, QSpinBox { background: #0a1322; border: 1px solid #2a3b55; border-radius: 9px; padding: 9px; color: #edf3ff; selection-background-color: #286d82; }
-QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QSpinBox:focus { border-color: #4bd9c4; }
+QPushButton#chip { background: rgba(38, 55, 83, 190); border: 1px solid rgba(130, 158, 203, 100); border-radius: @RADIUS_INNER@; padding: 7px 12px; }
+QPushButton { background: rgba(31, 47, 73, 235); border: 1px solid rgba(105, 133, 177, 100); border-radius: @RADIUS_INNER@; padding: 9px 14px; color: #eaf1ff; font-weight: 750; }
+QPushButton:hover { background: rgba(48, 70, 106, 245); border-color: rgba(118, 163, 238, 190); }
+QPushButton:pressed { background: rgba(19, 34, 57, 250); }
+QPushButton:disabled { color: #667792; background: rgba(18, 28, 44, 210); border-color: rgba(60, 78, 105, 90); }
+QPushButton#primary { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 @BLUE@, stop:1 #6796ff); border: 1px solid rgba(157, 190, 255, 130); color: #ffffff; font-weight: 900; }
+QPushButton#primary:hover { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #6598ff, stop:1 #8bafff); border-color: #a9c5ff; }
+QPushButton#ghost { background: rgba(12, 21, 37, 125); border: 1px solid rgba(112, 141, 190, 110); }
+QPushButton#nav { text-align: left; background: transparent; border: 1px solid transparent; border-radius: @RADIUS_INNER@; padding: 12px 14px; color: #9aabc6; font-weight: 750; }
+QPushButton#nav:hover { background: rgba(49, 71, 105, 130); color: #f5f8ff; border-color: rgba(113, 147, 202, 65); }
+QPushButton#nav[active="true"] { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 rgba(44, 89, 151, 190), stop:1 rgba(71, 67, 127, 165)); color: #ffffff; border: 1px solid rgba(113, 157, 238, 130); }
+QLineEdit, QPlainTextEdit, QComboBox, QSpinBox { background: rgba(8, 17, 32, 235); border: 1px solid rgba(91, 119, 164, 110); border-radius: @RADIUS_INNER@; padding: 9px; color: #edf3ff; selection-background-color: #315f9d; }
+QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QSpinBox:focus { border-color: @BLUE@; }
 QComboBox::drop-down { border: 0; width: 25px; }
-QComboBox QAbstractItemView { background: #132139; border: 1px solid #38506f; selection-background-color: #294e75; }
+QComboBox QAbstractItemView { background: #142139; border: 1px solid #496188; selection-background-color: #315b91; outline: 0; }
 QPlainTextEdit { font-family: "JetBrains Mono", monospace; font-size: 11px; }
-QTableWidget, QListWidget { background: #0d1727; border: 1px solid #253750; border-radius: 12px; gridline-color: #1f3048; alternate-background-color: #111d30; outline: 0; }
-QHeaderView::section { background: #17263b; color: #a9bad3; border: 0; padding: 10px; font-weight: 850; }
+QTableWidget, QListWidget { background: rgba(10, 19, 35, 235); border: 1px solid rgba(91, 119, 164, 100); border-radius: @RADIUS_MAIN@; gridline-color: rgba(91, 119, 164, 55); alternate-background-color: rgba(26, 41, 64, 225); outline: 0; }
+QHeaderView::section { background: rgba(32, 49, 76, 245); color: #b9c9e2; border: 0; padding: 10px; font-weight: 850; }
 QTableWidget::item { padding: 8px; }
-QTableWidget::item:selected, QListWidget::item:selected { background: #24506a; color: white; }
+QTableWidget::item:selected, QListWidget::item:selected { background: #315b91; color: white; }
 QListWidget::item { padding: 11px; border-radius: 7px; }
-QProgressBar { background: #091322; border: 1px solid #233550; border-radius: 5px; height: 7px; text-align: center; color: transparent; }
-QProgressBar::chunk { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #2ac6b1, stop:1 #638cff); border-radius: 4px; }
-QCheckBox { spacing: 8px; color: #dce6f6; font-weight: 650; }
-QCheckBox::indicator { width: 17px; height: 17px; }
-QCheckBox::indicator:unchecked { background: #0a1322; border: 1px solid #50637e; border-radius: 5px; }
-QCheckBox::indicator:checked { background: #35cbb7; border: 1px solid #35cbb7; border-radius: 5px; }
-QSlider::groove:horizontal { height: 6px; background: #263850; border-radius: 3px; }
-QSlider::handle:horizontal { background: #4de0c6; width: 18px; margin: -6px 0; border-radius: 9px; border: 2px solid #d5fff7; }
+QProgressBar { background: rgba(7, 15, 28, 235); border: 1px solid rgba(81, 109, 154, 90); border-radius: 5px; height: 7px; text-align: center; color: transparent; }
+QProgressBar::chunk { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 @ACCENT@, stop:1 @BLUE@); border-radius: 4px; }
+QCheckBox { spacing: 9px; color: #dce6f6; font-weight: 650; }
+QCheckBox::indicator { width: 34px; height: 18px; border-radius: 9px; }
+QCheckBox::indicator:unchecked { background: #24334a; border: 1px solid #526987; }
+QCheckBox::indicator:checked { background: @ACCENT@; border: 1px solid @ACCENT@; }
+QSlider::groove:horizontal { height: 6px; background: rgba(75, 97, 133, 180); border-radius: 3px; }
+QSlider::handle:horizontal { background: @BLUE@; width: 18px; margin: -6px 0; border-radius: 9px; border: 2px solid #dce8ff; }
+QSplitter::handle { background: rgba(93, 122, 169, 80); }
+QSplitter::handle:horizontal { width: 7px; margin: 3px 1px; border-radius: 3px; }
 QScrollArea { border: 0; background: transparent; }
-QToolTip { background: #1a2b42; color: #f4f7ff; border: 1px solid #4a6484; padding: 6px; }
+QScrollBar:vertical { background: transparent; width: 9px; margin: 4px 2px; }
+QScrollBar::handle:vertical { background: rgba(118, 145, 190, 130); min-height: 28px; border-radius: 4px; }
+QScrollBar::handle:vertical:hover { background: rgba(147, 176, 226, 190); }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+QScrollBar:horizontal { background: transparent; height: 9px; margin: 2px 4px; }
+QScrollBar::handle:horizontal { background: rgba(118, 145, 190, 130); min-width: 28px; border-radius: 4px; }
+QMenu { background: #15243b; color: #edf3ff; border: 1px solid #496188; padding: 5px; }
+QMenu::item { padding: 7px 22px; border-radius: 6px; }
+QMenu::item:selected { background: #315b91; }
+QToolTip { background: #192b46; color: #f4f7ff; border: 1px solid #607ba6; padding: 6px; }
 """
 
 
@@ -425,22 +450,58 @@ class MainWindow(QMainWindow):
 
     # ---------- shared layout helpers ----------
     def _scroll_page(self, title: str, subtitle: str):
+        # Each built-in tab owns a dedicated page host and a single content scroll area.
+        page = QWidget()
+        page.setObjectName("pageHost")
+        page.setAttribute(Qt.WA_StyledBackground, True)
+        page.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+        page_layout = QVBoxLayout(page)
+        page_layout.setContentsMargins(0, 0, 0, 0)
+        page_layout.setSpacing(0)
+
+        scroll = QScrollArea(page)
+        scroll.setObjectName("pageScroll")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        scroll.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        scroll.viewport().setAutoFillBackground(False)
+
         body = QWidget()
-        layout = QVBoxLayout(body); layout.setContentsMargins(28, 24, 30, 30); layout.setSpacing(18)
+        body.setObjectName("pageContent")
+        body.setAttribute(Qt.WA_StyledBackground, True)
+        body.setMinimumWidth(0)
+        body.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
+        layout = QVBoxLayout(body)
+        layout.setContentsMargins(30, 26, 30, 32)
+        layout.setSpacing(18)
+        layout.setSizeConstraint(QLayout.SetMinimumSize)
+
         header = QHBoxLayout()
-        labels = QVBoxLayout(); labels.setSpacing(4)
-        eyebrow = QLabel("CACHYOS GAMING COCKPIT  /  LOCAL CONTROL"); eyebrow.setObjectName("eyebrow")
-        title_label = QLabel(title); title_label.setObjectName("pageTitle")
-        sub = QLabel(subtitle); sub.setObjectName("pageSubtitle"); sub.setWordWrap(True)
-        labels.addWidget(eyebrow); labels.addWidget(title_label); labels.addWidget(sub)
+        labels = QVBoxLayout()
+        labels.setSpacing(4)
+        eyebrow = QLabel("CACHYOS GAMING COCKPIT  /  LOCAL CONTROL")
+        eyebrow.setObjectName("eyebrow")
+        title_label = QLabel(title)
+        title_label.setObjectName("pageTitle")
+        sub = QLabel(subtitle)
+        sub.setObjectName("pageSubtitle")
+        sub.setWordWrap(True)
+        labels.addWidget(eyebrow)
+        labels.addWidget(title_label)
+        labels.addWidget(sub)
         header.addLayout(labels, 1)
         layout.addLayout(header)
-        scroll = QScrollArea(); scroll.setWidgetResizable(True); scroll.setWidget(body)
-        return scroll, layout
+
+        scroll.setWidget(body)
+        page_layout.addWidget(scroll)
+        return page, layout
 
     def _card(self, parent_layout, margins=(17, 15, 17, 15)):
         card = QFrame(); card.setObjectName("card")
-        shadow = QGraphicsDropShadowEffect(card); shadow.setBlurRadius(24); shadow.setOffset(0, 7); shadow.setColor(QColor(0, 0, 0, 95)); card.setGraphicsEffect(shadow)
+        shadow = QGraphicsDropShadowEffect(card); shadow.setBlurRadius(int(UI_TOKENS["shadow_blur"])); shadow.setOffset(0, 7); shadow.setColor(QColor(0, 0, 0, int(UI_TOKENS["shadow_alpha"]))); card.setGraphicsEffect(shadow)
         layout = QVBoxLayout(card); layout.setContentsMargins(*margins); layout.setSpacing(11)
         parent_layout.addWidget(card)
         return card, layout
@@ -486,6 +547,9 @@ class MainWindow(QMainWindow):
         side.addWidget(v)
 
         self.pages = QStackedWidget()
+        self.pages.setObjectName("pageStack")
+        self.pages.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.pages.setAttribute(Qt.WA_StyledBackground, True)
         self.page_map = {
             "overview": self._make_overview(), "library": self._make_library(),
             "profiles": self._make_profiles(), "tools": self._make_tools(),
@@ -501,7 +565,9 @@ class MainWindow(QMainWindow):
                 plugin_page = QLabel(f"Plugin {plugin.name} could not be loaded.\n\n{exc}")
                 plugin_page.setWordWrap(True); plugin_page.setContentsMargins(28, 28, 28, 28)
             self.page_map[key] = plugin_page
-        for page in self.page_map.values(): self.pages.addWidget(page)
+        for page in self.page_map.values():
+            page.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+            self.pages.addWidget(page)
         shell.addWidget(sidebar); shell.addWidget(self.pages, 1)
         self.show_page("overview")
         self.apply_theme(self.preferences.get("theme", "Midnight Glass"))
@@ -517,19 +583,34 @@ class MainWindow(QMainWindow):
         (profiles.CONFIG_DIR / "preferences.json").write_text(json.dumps(self.preferences, indent=2), encoding="utf-8")
 
     def apply_theme(self, name: str):
-        themes = {
-            "Midnight Glass": ("#080d18", "#111c2e", "#4de0c6", "#477ff4", "#ba96ff"),
-            "Aurora": ("#07131a", "#102a32", "#53e6bd", "#3e9fff", "#9a8cff"),
-            "Violet Haze": ("#100b1c", "#211833", "#c3a0ff", "#718cff", "#e39aff"),
-            "Ember": ("#160d0b", "#2a1918", "#ffb36b", "#e87979", "#c69aff"),
-            "Arctic": ("#08121b", "#142638", "#79e7f2", "#6ba8ff", "#b4a5ff"),
+        palettes = {
+            "Midnight Glass": {"background": "#080d18", "panel": "#111c2e", "accent": "#4de0c6", "blue": "#477ff4", "purple": "#ba96ff"},
+            "Aurora": {"background": "#07131a", "panel": "#102a32", "accent": "#53e6bd", "blue": "#3e9fff", "purple": "#9a8cff"},
+            "Violet Haze": {"background": "#100b1c", "panel": "#211833", "accent": "#c3a0ff", "blue": "#718cff", "purple": "#e39aff"},
+            "Ember": {"background": "#160d0b", "panel": "#2a1918", "accent": "#ffb36b", "blue": "#e87979", "purple": "#c69aff"},
+            "Arctic": {"background": "#08121b", "panel": "#142638", "accent": "#79e7f2", "blue": "#6ba8ff", "purple": "#b4a5ff"},
         }
-        bg, panel, accent, blue, purple = themes.get(name, themes["Midnight Glass"])
-        style = STYLE.replace("#080d18", bg).replace("#111c2e", panel).replace("#4de0c6", accent).replace("#35cbb7", accent).replace("#24bba9", accent).replace("#477ff4", blue).replace("#ba96ff", purple)
-        self.setStyleSheet(style)
+        tokens = {**UI_TOKENS, **palettes.get(name, palettes["Midnight Glass"])}
+        style = STYLE
+        replacements = {
+            "@BACKGROUND@": tokens["background"],
+            "@PANEL@": tokens["panel"],
+            "@ACCENT@": tokens["accent"],
+            "@BLUE@": tokens["blue"],
+            "@PURPLE@": tokens["purple"],
+            "@RADIUS_MAIN@": tokens["main_radius"],
+            "@RADIUS_INNER@": tokens["inner_radius"],
+            "@GLASS_ALPHA@": str(tokens["glass_alpha"]),
+        }
+        for marker, value in replacements.items():
+            style = style.replace(marker, value)
+        app = QApplication.instance()
+        if app is not None:
+            app.setStyleSheet(style)
         self.preferences["theme"] = name
         self.save_preferences()
-        if hasattr(self, "theme_status"): self.theme_status.setText(f"{name} theme active · frosted translucent panels")
+        if hasattr(self, "theme_status"):
+            self.theme_status.setText(f"{name} theme active · acrylic panels and soft elevation")
 
     # ---------- Overview ----------
     def _make_overview(self):
@@ -623,8 +704,8 @@ class MainWindow(QMainWindow):
         toolbar.addWidget(self.game_search, 1); toolbar.addWidget(self.game_filter); toolbar.addWidget(self.game_sort)
         layout.addLayout(toolbar)
 
-        split = QSplitter(Qt.Horizontal); split.setChildrenCollapsible(False)
-        collection = QFrame(); collection.setObjectName("softPanel")
+        split = QSplitter(Qt.Horizontal); split.setChildrenCollapsible(False); split.setHandleWidth(8); split.setMinimumHeight(590)
+        collection = QFrame(); collection.setObjectName("softPanel"); collection.setMinimumWidth(330)
         collection_layout = QVBoxLayout(collection); collection_layout.setContentsMargins(14, 13, 14, 14); collection_layout.setSpacing(10)
         self._section_header(collection_layout, "YOUR GAMES", "Steam library artwork · cached locally")
         self.game_scroll = QScrollArea(); self.game_scroll.setWidgetResizable(True); self.game_scroll.setFrameShape(QFrame.NoFrame)
@@ -633,7 +714,7 @@ class MainWindow(QMainWindow):
         self.game_scroll.setWidget(self.game_grid_host); self.game_scroll.setMinimumHeight(560)
         collection_layout.addWidget(self.game_scroll, 1); split.addWidget(collection)
 
-        details = QWidget(); details.setMinimumWidth(420)
+        details = QWidget(); details.setMinimumWidth(380)
         dl = QVBoxLayout(details); dl.setContentsMargins(12, 3, 2, 3); dl.setSpacing(9)
         detail_card = QFrame(); detail_card.setObjectName("glassPanel")
         dcl = QVBoxLayout(detail_card); dcl.setContentsMargins(15, 14, 15, 14); dcl.setSpacing(7)
@@ -706,12 +787,40 @@ class MainWindow(QMainWindow):
         save = QPushButton("Save from selected game"); save.setObjectName("primary"); save.clicked.connect(self.save_template_profile)
         row.addWidget(self.profile_name, 1); row.addWidget(save); layout.addLayout(row)
         split = QSplitter(Qt.Horizontal)
-        self.profile_list = QListWidget(); self.profile_list.currentItemChanged.connect(self.describe_template); split.addWidget(self.profile_list)
-        right = QWidget(); r = QVBoxLayout(right); self.profile_desc = QLabel("Choose a profile to inspect it."); self.profile_desc.setWordWrap(True); self.profile_desc.setObjectName("muted"); r.addWidget(self.profile_desc)
-        load = QPushButton("Load into selected game"); load.clicked.connect(self.load_selected_template_into_game)
-        copy = QPushButton("Copy launch options"); copy.clicked.connect(self.copy_selected_template)
-        delete = QPushButton("Delete profile"); delete.clicked.connect(self.delete_selected_template)
-        r.addWidget(load); r.addWidget(copy); r.addWidget(delete); r.addStretch(1); split.addWidget(right); split.setSizes([400, 650]); layout.addWidget(split, 1)
+        split.setChildrenCollapsible(False)
+        split.setHandleWidth(8)
+        split.setMinimumHeight(390)
+        self.profile_list = QListWidget()
+        self.profile_list.setMinimumWidth(260)
+        self.profile_list.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.profile_list.currentItemChanged.connect(self.describe_template)
+        split.addWidget(self.profile_list)
+        right = QFrame()
+        right.setObjectName("card")
+        right.setMinimumWidth(330)
+        r = QVBoxLayout(right)
+        r.setContentsMargins(18, 16, 18, 16)
+        r.setSpacing(12)
+        self.profile_desc = QLabel("Choose a profile to inspect it.")
+        self.profile_desc.setWordWrap(True)
+        self.profile_desc.setMinimumHeight(70)
+        self.profile_desc.setObjectName("muted")
+        r.addWidget(self.profile_desc)
+        load = QPushButton("Load into selected game")
+        load.clicked.connect(self.load_selected_template_into_game)
+        copy = QPushButton("Copy launch options")
+        copy.clicked.connect(self.copy_selected_template)
+        delete = QPushButton("Delete profile")
+        delete.clicked.connect(self.delete_selected_template)
+        r.addWidget(load)
+        r.addWidget(copy)
+        r.addWidget(delete)
+        r.addStretch(1)
+        split.addWidget(right)
+        split.setStretchFactor(0, 2)
+        split.setStretchFactor(1, 3)
+        split.setSizes([420, 650])
+        layout.addWidget(split, 1)
         self.refresh_profiles(); return page
 
     # ---------- Gaming tools ----------
@@ -983,16 +1092,27 @@ class MainWindow(QMainWindow):
         self.tray.setContextMenu(menu); self.tray.show()
 
     def show_page(self, key: str):
-        keys = list(self.page_map.keys()); self.pages.setCurrentIndex(keys.index(key))
-        current_page = self.pages.currentWidget()
-        opacity = QGraphicsOpacityEffect(current_page); current_page.setGraphicsEffect(opacity)
-        self.page_animation = QPropertyAnimation(opacity, b"opacity", self); self.page_animation.setDuration(170); self.page_animation.setStartValue(0.72); self.page_animation.setEndValue(1.0); self.page_animation.setEasingCurve(QEasingCurve.OutCubic); self.page_animation.start()
+        page = self.page_map.get(key)
+        if page is None:
+            return
+
+        # Direct page swaps avoid rendering a cached opacity layer over scroll content.
+        self.pages.setCurrentWidget(page)
+        page.update()
+        self.pages.update()
+
         for name, button in self.nav_buttons.items():
-            button.setProperty("active", name == key); button.style().unpolish(button); button.style().polish(button)
-        if key == "tools": self.refresh_tools()
-        if key == "profiles": self.refresh_profiles()
-        if key == "performance": self.refresh_diagnostics()
-        if key == "health": self.refresh_optimizations()
+            button.setProperty("active", name == key)
+            button.style().unpolish(button)
+            button.style().polish(button)
+        if key == "tools":
+            self.refresh_tools()
+        if key == "profiles":
+            self.refresh_profiles()
+        if key == "performance":
+            self.refresh_diagnostics()
+        if key == "health":
+            self.refresh_optimizations()
 
     # ---------- monitoring ----------
     def refresh_stats(self):
@@ -1573,7 +1693,7 @@ class MainWindow(QMainWindow):
 
 def main():
     app = QApplication(sys.argv); app.setApplicationName(APP_NAME); app.setOrganizationName("CachyOS Gaming Cockpit")
-    app.setStyle("Fusion"); app.setFont(QFont("Inter", 10)); app.setStyleSheet(STYLE)
+    app.setStyle("Fusion"); app.setFont(QFont("Inter", 10))
     window = MainWindow(); window.show(); sys.exit(app.exec())
 
 
