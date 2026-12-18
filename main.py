@@ -878,9 +878,6 @@ class MainWindow(QMainWindow):
         self.gpu_card = MetricCard("GPU LOAD", "—", "Graphics utilization", "#7f9cff")
         self.ram_card = MetricCard("SYSTEM MEMORY", "—", "Used physical RAM", "#d8b3ff")
         self.temp_card = MetricCard("GPU TEMPERATURE", "—", "Core temperature", "#ffac7b")
-        # These detail-only cards are also consumed by the shared telemetry refresh.
-        self.vram_card = MetricCard("VRAM", "—", "Dedicated graphics memory", "#ba96ff")
-        self.power_card = MetricCard("GPU POWER", "—", "Board power draw", "#c29cff")
         for index, card in enumerate((self.cpu_card, self.gpu_card, self.ram_card, self.temp_card)):
             metrics.addWidget(card, 0, index)
         layout.addLayout(metrics)
@@ -917,13 +914,6 @@ class MainWindow(QMainWindow):
         now_layout.addLayout(row)
         layout.addWidget(now_card)
 
-        self.cpu_trend_value = QLabel("—")
-        self.gpu_trend_value = QLabel("—")
-        self.cpu_spark = Sparkline("#50d8c2")
-        self.gpu_spark = Sparkline("#819cff")
-        self.stack_labels = {
-            key: QLabel("Checking") for key in ("nvidia", "steam", "mangohud", "gamemode", "gamescope", "protontricks")
-        }
         return page
 
     # ---------- Game library and per-game settings ----------
@@ -2493,109 +2483,105 @@ class MainWindow(QMainWindow):
 
     # ---------- monitoring ----------
     def refresh_stats(self):
-        snap = self.monitor.snapshot(); cpu = snap["cpu"]; used = snap["ram_used"]; total = snap["ram_total"]; gpu = snap["gpu"]
+        snapshot = self.monitor.snapshot()
+        cpu = snapshot["cpu"]
+        used = snapshot["ram_used"]
+        total = snapshot["ram_total"]
+        gpu = snapshot["gpu"]
         cpu_text = f"{cpu:.0f}%" if cpu is not None else "—"
-        ram_pct = (used / total * 100) if total else None
+        ram_pct = used / total * 100 if total else None
+
         self.cpu_card.set_metric(cpu_text, "Total processor utilization", cpu)
-        self.ram_card.set_metric(f"{human_bytes(used)}" if total else "N/A", f"of {human_bytes(total)}" if total else "Memory telemetry unavailable", ram_pct)
+        self.ram_card.set_metric(
+            human_bytes(used) if total else "N/A",
+            f"of {human_bytes(total)}" if total else "Memory telemetry unavailable",
+            ram_pct,
+        )
         self.perf_cpu.set_metric(cpu_text, "Overall CPU load", cpu)
+
         if gpu:
-            gu = gpu["util"]
-            self.gpu_card.set_metric(f"{gu:.0f}%" if gu is not None else "N/A", gpu["name"], gu)
-            if gpu["mem_used"] is not None and gpu["mem_total"]:
-                vram_pct = gpu["mem_used"] / gpu["mem_total"] * 100
-                self.vram_card.set_metric(f"{gpu['mem_used']/1024:.1f} / {gpu['mem_total']/1024:.1f} GB", "Dedicated VRAM used / total", vram_pct)
-            else: self.vram_card.set_metric("N/A", "VRAM telemetry unavailable")
-            self.perf_gpu.set_metric(f"{gu:.0f}%" if gu is not None else "N/A", "NVIDIA GPU load", gu)
-            self.temp_card.set_metric(f"{gpu['temp']:.0f} °C" if gpu["temp"] is not None else "N/A", f"Core clock {gpu['clock']:.0f} MHz" if gpu["clock"] is not None else "GPU temperature")
-            self.power_card.set_metric(f"{gpu['power']:.0f} W" if gpu["power"] is not None else "N/A", f"of {gpu['power_limit']:.0f} W limit" if gpu["power_limit"] is not None else "Board power")
-            self.perf_temp.set_metric(f"{gpu['temp']:.0f} °C" if gpu["temp"] is not None else "N/A", "GPU core temperature")
-            self.perf_power.set_metric(f"{gpu['power']:.0f} W" if gpu["power"] is not None else "N/A", f"GPU clock {gpu['clock']:.0f} MHz" if gpu["clock"] is not None else "Board power")
-            self.hero_gpu.setText(gpu["name"]); self.hero_driver.setText(f"Driver {gpu['driver']}"); self.gpu_badge.setText("◉  NVIDIA GPU CONNECTED")
-            self.stack_labels["nvidia"].setText(f"Driver {gpu['driver']}")
-            self.hero_sub.setText(f"{gpu['name']}  ·  Driver {gpu['driver']}  ·  {os.environ.get('XDG_SESSION_TYPE','desktop').title()} session")
+            utilization = gpu["util"]
+            self.gpu_card.set_metric(
+                f"{utilization:.0f}%" if utilization is not None else "N/A",
+                gpu["name"],
+                utilization,
+            )
+            temperature = gpu["temp"]
+            power = gpu["power"]
+            self.temp_card.set_metric(
+                f"{temperature:.0f} °C" if temperature is not None else "N/A",
+                "GPU core temperature",
+            )
+            self.perf_gpu.set_metric(
+                f"{utilization:.0f}%" if utilization is not None else "N/A",
+                "NVIDIA GPU utilization",
+                utilization,
+            )
+            self.perf_temp.set_metric(
+                f"{temperature:.0f} °C" if temperature is not None else "N/A",
+                "GPU core temperature",
+            )
+            self.perf_power.set_metric(
+                f"{power:.0f} W" if power is not None else "N/A",
+                f"GPU clock {gpu['clock']:.0f} MHz" if gpu["clock"] is not None else "Board power",
+            )
+            self.hero_gpu.setText(gpu["name"])
+            self.hero_driver.setText(f"Driver {gpu['driver']}")
+            self.gpu_badge.setText("◉  NVIDIA GPU CONNECTED")
+            self.hero_sub.setText(
+                f"{gpu['name']} · Driver {gpu['driver']} · "
+                f"{os.environ.get('XDG_SESSION_TYPE', 'desktop').title()} session"
+            )
         else:
             devices = self.gpu_devices or driver_updates.detect_gpus()
             self.gpu_devices = devices
-            for card in [self.gpu_card, self.vram_card, self.temp_card, self.power_card, self.perf_gpu, self.perf_temp, self.perf_power]:
-                card.set_metric("DETECTED" if devices else "N/A", "Sensor telemetry unavailable" if devices else "No supported GPU telemetry")
             if devices:
                 primary = devices[0]
                 vendor = primary.get("vendor", "Graphics")
                 model = primary.get("name", f"{vendor} GPU")
-                kernel_driver = primary.get("kernel_driver", "unknown")
+                driver = primary.get("kernel_driver", "unknown")
+                self.gpu_card.set_metric("Detected", vendor + " graphics · live sensors unavailable")
+                self.temp_card.set_metric("N/A", "Vendor temperature telemetry unavailable")
+                self.perf_gpu.set_metric("N/A", "Vendor GPU sensor telemetry unavailable")
+                self.perf_temp.set_metric("N/A", "Vendor temperature telemetry unavailable")
+                self.perf_power.set_metric("N/A", "Vendor power telemetry unavailable")
                 self.hero_gpu.setText(model)
-                self.hero_driver.setText(f"Kernel driver · {kernel_driver}")
+                self.hero_driver.setText(f"Kernel driver · {driver}")
                 self.gpu_badge.setText(f"◉  {vendor.upper()} GPU CONNECTED")
-                self.stack_labels["nvidia"].setText(f"{vendor} · {kernel_driver}")
                 self.hero_sub.setText(
-                    f"{vendor} graphics detected · kernel driver {kernel_driver}. "
-                    "Live vendor-specific sensors are not exposed through the NVIDIA nvidia-smi path on this device; "
-                    "MangoHud captures can still record supported in-game metrics."
+                    f"{vendor} graphics detected · kernel driver {driver}. "
+                    "Live vendor-specific sensors are not exposed by the current NVIDIA telemetry path; "
+                    "MangoHud can still record supported in-game metrics."
                 )
             else:
+                self.gpu_card.set_metric("N/A", "No supported GPU telemetry")
+                self.temp_card.set_metric("N/A", "GPU temperature unavailable")
+                self.perf_gpu.set_metric("N/A", "GPU telemetry unavailable")
+                self.perf_temp.set_metric("N/A", "GPU temperature unavailable")
+                self.perf_power.set_metric("N/A", "GPU power unavailable")
                 self.hero_gpu.setText("No NVIDIA / AMD GPU detected")
-                self.hero_driver.setText("Check GPU Driver Center")
+                self.hero_driver.setText("Check System & Security")
                 self.gpu_badge.setText("◉  GPU NOT DETECTED")
-                self.stack_labels["nvidia"].setText("Not detected")
-                self.hero_sub.setText("CPU and memory monitoring are available; no supported NVIDIA or AMD PCI graphics device was found.")
-        self.cpu_trend_value.setText(cpu_text); self.gpu_trend_value.setText(f"{gpu['util']:.0f}%" if gpu and gpu["util"] is not None else "—")
-        self.cpu_spark.set_values(self.monitor.cpu_history); self.gpu_spark.set_values(self.monitor.gpu_history)
-        self.cpu_spark_perf.set_values(self.monitor.cpu_history); self.gpu_spark_perf.set_values(self.monitor.gpu_history)
+                self.hero_sub.setText(
+                    "CPU and memory monitoring are available; no supported NVIDIA or AMD PCI graphics device was found."
+                )
+
+        self.cpu_spark_perf.set_values(self.monitor.cpu_history)
+        self.gpu_spark_perf.set_values(self.monitor.gpu_history)
         self.side_steam.setText("●  Steam: running" if steam.detect_steam_running() else "●  Steam: closed")
-        self.stack_labels["steam"].setText("Running" if steam.detect_steam_running() else ("Installed" if shutil.which("steam") else "Not detected"))
-        for key, cmd in [("mangohud", "mangohud"), ("gamemode", "gamemoderun"), ("gamescope", "gamescope"), ("protontricks", "protontricks")]:
-            self.stack_labels[key].setText("Installed" if shutil.which(cmd) else "Missing")
         self.apply_btn.setEnabled(bool(self.selected_game) and not steam.detect_steam_running())
-        self.apply_btn.setToolTip("Fully exit Steam, including its tray icon, before applying." if steam.detect_steam_running() else "Writes launch options and Proton selection with timestamped backups.")
-
-    def refresh_diagnostics(self):
-        if not hasattr(self, "diag_text"): return
-        lines = [f"Desktop: {os.environ.get('XDG_CURRENT_DESKTOP', 'Unknown')}", f"Session: {os.environ.get('XDG_SESSION_TYPE', 'Unknown')}", f"Kernel: {run_text(['uname', '-r']) or 'Unknown'}", f"CPU: {self._cpu_model()}"]
-        gpu = self.monitor.gpu()
-        if gpu:
-            lines += [f"GPU: {gpu['name']}", f"NVIDIA driver: {gpu['driver']}", f"GPU utilization: {gpu['util']}%", f"VRAM: {gpu['mem_used']} / {gpu['mem_total']} MiB", f"Temperature: {gpu['temp']} °C", f"Power: {gpu['power']} / {gpu['power_limit']} W"]
-        elif self.gpu_devices:
-            lines += [f"GPU: {item['name']} · {item['vendor']} · kernel driver {item['kernel_driver']}" for item in self.gpu_devices]
-            lines.append("Live GPU sensor telemetry is unavailable through nvidia-smi; MangoHud may provide per-game readings.")
-        else:
-            lines.append("GPU: no supported NVIDIA / AMD PCI device detected")
-        lines += [f"Steam running: {'yes' if steam.detect_steam_running() else 'no'}", f"Steam games discovered: {len(self.games)}", f"Custom Proton tools: {len(steam.installed_compat_tools())}", f"MangoHud: {'installed' if shutil.which('mangohud') else 'missing'}", f"GameMode: {'installed' if shutil.which('gamemoderun') else 'missing'}"]
-        self.diag_text.setPlainText("\n".join(lines))
-
-    @staticmethod
-    def _cpu_model() -> str:
-        try:
-            for line in Path("/proc/cpuinfo").read_text().splitlines():
-                if line.lower().startswith("model name"):
-                    return line.split(":", 1)[1].strip()
-        except OSError: pass
-        return "Unknown CPU"
-
-    def export_telemetry(self):
-        stamp = time.strftime("%Y%m%d-%H%M%S")
-        default = str(Path.home() / "Documents" / f"cachyos-gaming-cockpit-{stamp}.csv")
-        path, _ = QFileDialog.getSaveFileName(self, "Export telemetry history", default, "CSV files (*.csv)")
-        if not path: return
-        histories = [self.monitor.cpu_history, self.monitor.gpu_history, self.monitor.ram_history]
-        count = max((len(items) for items in histories), default=0)
-        try:
-            Path(path).parent.mkdir(parents=True, exist_ok=True)
-            with open(path, "w", newline="", encoding="utf-8") as handle:
-                writer = csv.writer(handle)
-                writer.writerow(["sample_from_oldest", "cpu_percent", "gpu_percent", "ram_percent"])
-                for idx in range(count):
-                    row = []
-                    for items in histories:
-                        offset = count - len(items)
-                        row.append(f"{items[idx - offset]:.2f}" if idx >= offset else "")
-                    writer.writerow([idx, *row])
-            QMessageBox.information(self, "Telemetry exported", f"Saved {count} samples to:\n{path}")
-        except OSError as exc:
-            QMessageBox.critical(self, "Export failed", str(exc))
+        self.apply_btn.setToolTip(
+            "Fully exit Steam, including its tray icon, before applying."
+            if steam.detect_steam_running()
+            else "Writes launch options and Proton selection with timestamped backups."
+        )
 
     def refresh_all(self):
-        self.refresh_games(); self.refresh_stats(); self.refresh_tools(); self.refresh_diagnostics()
+        self.refresh_games()
+        self.refresh_stats()
+        self.refresh_tools()
+        self.refresh_session_history()
+        self.refresh_clamav_status()
 
     # ---------- library ----------
     def refresh_games(self):
@@ -2604,13 +2590,6 @@ class MainWindow(QMainWindow):
             performance.ingest_logs(game.appid, game.name)
         if hasattr(self, "game_grid"):
             self._populate_game_grid()
-        if hasattr(self, "recent_list"):
-            self.recent_list.clear()
-            for game in self.games[:10]:
-                item = QListWidgetItem(f"▣  {game.name}   ·   AppID {game.appid}")
-                item.setData(Qt.UserRole, game.appid); self.recent_list.addItem(item)
-            if not self.games:
-                self.recent_list.addItem("No Steam games found. Open Steam and rescan.")
         if hasattr(self, "library_headline"):
             self.library_headline.setText(f"{len(self.games)} games ready to play.")
         if hasattr(self, "library_subtitle"):
@@ -2621,19 +2600,8 @@ class MainWindow(QMainWindow):
             )
         if hasattr(self, "hero_title"):
             self.hero_title.setText("Your gaming command center is ready.")
-        if hasattr(self, "library_total"):
-            self.library_total.set_metric(str(len(self.games)), "Across detected Steam libraries")
-            self.library_profiles.set_metric(str(len(self.profile_data.get("games", {}))), "Saved per-game profiles")
-            self.library_proton.set_metric(str(len(steam.installed_compat_tools())), "Custom compatibility tools")
-            self.library_roots.set_metric(str(len({str(g.steamapps) for g in self.games})), "Detected game library folders")
-            self.library_subtitle.setText(
-                f"{len(self.games)} installed titles · {len({str(g.steamapps) for g in self.games})} libraries · "
-                f"{len(steam.installed_compat_tools())} custom Proton tools"
-            )
         if self.selected_game:
             self.refresh_game_performance(self.selected_game.appid)
-        if hasattr(self, "diag_text"):
-            self.refresh_diagnostics()
 
     def _populate_game_grid(self):
         if not hasattr(self, "game_grid"):
@@ -2741,11 +2709,6 @@ class MainWindow(QMainWindow):
     def launch_game_by_appid(self, appid: str):
         self.select_game_from_grid(appid)
         self.launch_selected_game()
-
-    def open_game_from_recent(self, item):
-        appid = item.data(Qt.UserRole)
-        self.show_page("library")
-        self.select_game_from_grid(str(appid))
 
     def _set_game_detail_enabled(self, enabled: bool):
         for widget in [
