@@ -82,6 +82,18 @@ QFrame#hero { background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #18395b, s
 QFrame#sidebarCard { background: @PANEL@; border: 1px solid rgba(157, 176, 220, 85); border-radius: @RADIUS_INNER@; }
 QFrame#softPanel:hover { border-color: @PURPLE@; }
 QFrame#commandPanel { background: rgba(24, 34, 60, 220); border: 1px solid rgba(153, 132, 255, 105); border-radius: @RADIUS_MAIN@; }
+QFrame#healthHeroCard { background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 rgba(30, 64, 103, 245), stop:0.55 rgba(39, 52, 91, 245), stop:1 rgba(37, 31, 68, 245)); border: 1px solid rgba(131, 176, 242, 170); border-radius: 17px; }
+QFrame#healthCheckCard { background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 rgba(24, 39, 64, 238), stop:1 rgba(13, 23, 41, 238)); border: 1px solid rgba(113, 145, 194, 95); border-radius: 14px; }
+QFrame#healthCheckCard[state="scanning"] { border: 1px solid rgba(102, 171, 255, 190); background: rgba(36, 63, 101, 245); }
+QFrame#healthCheckCard[state="clean"] { border: 1px solid rgba(83, 209, 165, 150); }
+QFrame#healthCheckCard[state="warning"] { border: 1px solid rgba(240, 189, 120, 180); }
+QFrame#healthCheckCard[state="error"], QFrame#healthCheckCard[state="critical"] { border: 1px solid rgba(255, 120, 130, 190); }
+QFrame#healthFindingCard { background: rgba(18, 29, 48, 235); border: 1px solid rgba(115, 145, 192, 95); border-radius: 13px; }
+QFrame#healthFindingCard[severity="warning"] { border-left: 3px solid #f0bd78; }
+QFrame#healthFindingCard[severity="error"], QFrame#healthFindingCard[severity="critical"] { border-left: 3px solid #ff898e; }
+QFrame#healthCleanCard { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 rgba(27, 78, 69, 130), stop:1 rgba(18, 38, 54, 160)); border: 1px solid rgba(90, 218, 176, 135); border-radius: 13px; }
+QFrame#repairPanel { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 rgba(27, 70, 69, 190), stop:1 rgba(35, 44, 78, 210)); border: 1px solid rgba(95, 212, 183, 120); border-radius: 15px; }
+QPlainTextEdit#technicalDetails { background: rgba(5, 12, 23, 245); border: 1px solid rgba(89, 117, 159, 95); border-radius: 12px; color: #9eb1cc; }
 QPushButton#chip:hover { border-color: @PURPLE@; }
 QFrame#toolCard { background: rgba(17, 28, 46, 225); }
 QFrame#toolCard[warning="true"] { border-color: #88614b; }
@@ -760,11 +772,11 @@ class MainWindow(QMainWindow):
         for page in self.page_map.values():
             page.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
             for panel in page.findChildren(QFrame):
-                if panel.graphicsEffect() is None and panel.objectName() in {"hero", "card", "glassPanel", "commandPanel", "toolCard"}:
+                if panel.graphicsEffect() is None and panel.objectName() in {"hero", "card", "glassPanel", "commandPanel", "toolCard", "healthHeroCard", "healthCheckCard", "healthFindingCard", "repairPanel"}:
                     glow = QGraphicsDropShadowEffect(panel)
-                    glow.setBlurRadius(30 if panel.objectName() == "hero" else 22)
+                    glow.setBlurRadius(32 if panel.objectName() in {"hero", "healthHeroCard"} else 23)
                     glow.setOffset(0, 6)
-                    glow.setColor(QColor(71, 132, 255, 74 if panel.objectName() == "hero" else 48))
+                    glow.setColor(QColor(71, 132, 255, 82 if panel.objectName() in {"hero", "healthHeroCard"} else 42))
                     panel.setGraphicsEffect(glow)
             self.pages.addWidget(page)
         shell.addWidget(sidebar); shell.addWidget(self.pages, 1)
