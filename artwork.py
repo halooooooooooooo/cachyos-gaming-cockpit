@@ -132,7 +132,7 @@ def steam_cached_icon(appid: str, steam_roots: Iterable[Path] | None = None) -> 
         except Exception:
             steam_roots = ()
     names = (
-        f"{appid}_icon.jpg", f"{appid}_icon.png", f"{appid}_icon.webp",
+        f"{appid}_icon.jpg", f"{appid}_icon.png", f"{appid}_icon.webp", f"{appid}_icon.gif",
         f"{appid}_logo.png", f"{appid}_logo.jpg",
     )
     for root in steam_roots:
