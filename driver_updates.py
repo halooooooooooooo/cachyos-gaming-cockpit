@@ -130,7 +130,15 @@ def check_driver_updates() -> dict[str, Any]:
         vendor = gpu["vendor"]
         candidates = {name: version for name, version in installed.items() if _driver_package(name, vendor)}
         relevant_updates = {name: value for name, value in updates.items() if _driver_package(name, vendor)}
-        if relevant_updates:
+        bound_driver = gpu.get("kernel_driver", "not bound").lower()
+        accepted_drivers = {"nvidia", "amdgpu", "radeon"} if vendor == "AMD" else {"nvidia"}
+        if bound_driver in {"", "not bound"}:
+            status = "unknown"
+            detail = "No kernel driver is currently bound to this GPU."
+        elif bound_driver not in accepted_drivers:
+            status = "unknown"
+            detail = f"Kernel driver {bound_driver} is bound, but it does not match the expected {vendor} driver family."
+        elif relevant_updates:
             status = "update"
             detail = f"{len(relevant_updates)} graphics package update(s) available."
         elif pending["fresh"] and candidates:
@@ -141,7 +149,7 @@ def check_driver_updates() -> dict[str, Any]:
             detail = "Installed graphics packages found, but the package check was not fresh."
         else:
             status = "unknown"
-            detail = "No matching vendor driver packages were identified; the kernel driver shown may be built in or managed differently."
+            detail = "No matching vendor driver packages were identified; the kernel driver may be built in or managed differently."
         devices.append({
             **gpu,
             "installed_packages": candidates,
