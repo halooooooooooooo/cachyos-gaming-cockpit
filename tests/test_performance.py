@@ -72,6 +72,22 @@ class MangoHudParserTests(unittest.TestCase):
             self.assertAlmostEqual(rows[0]["avg_cpu_temp"], 60)
             self.assertAlmostEqual(rows[0]["avg_gpu_clock_mhz"], 2400)
 
+    def test_frametime_series_reads_real_samples_and_downsamples(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "capture.csv"
+            with path.open("w", newline="", encoding="utf-8") as handle:
+                writer = csv.writer(handle)
+                writer.writerow(["fps", "frametime"])
+                for index in range(20):
+                    writer.writerow([60, 10 + index])
+            values = performance.frametime_series(path, max_points=5)
+        self.assertEqual(len(values), 5)
+        self.assertEqual(values[0], 10.0)
+        self.assertEqual(values[-1], 29.0)
+
+    def test_frametime_series_returns_empty_for_missing_capture(self):
+        self.assertEqual(performance.frametime_series(None), [])
+
     def test_logging_config_is_per_game_and_never_uploads(self):
         with tempfile.TemporaryDirectory() as folder:
             config = performance.write_mangohud_config("12345", folder)
