@@ -74,7 +74,9 @@ QLabel#metricDetail { color: #8192ae; font-size: 11px; }
 QFrame#card, QFrame#toolCard, QFrame#glassPanel, QFrame#softPanel, QFrame#sidebarCard { background: rgba(17, 28, 46, @GLASS_ALPHA@); border: 1px solid rgba(148, 174, 219, 76); border-radius: @RADIUS_MAIN@; }
 QFrame#card:hover, QFrame#toolCard:hover, QFrame#glassPanel:hover { border-color: rgba(104, 151, 229, 145); }
 QFrame#hero { background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #152d49, stop:0.52 #21365d, stop:1 #342951); border: 1px solid rgba(130, 164, 226, 135); border-radius: @RADIUS_MAIN@; }
-QFrame#sidebarCard { background: rgba(25, 39, 64, 225); border-radius: @RADIUS_INNER@; }
+QFrame#sidebarCard { background: @PANEL@; border: 1px solid rgba(157, 176, 220, 85); border-radius: @RADIUS_INNER@; }
+QFrame#softPanel:hover { border-color: @PURPLE@; }
+QPushButton#chip:hover { border-color: @PURPLE@; }
 QFrame#toolCard { background: rgba(17, 28, 46, 225); }
 QFrame#toolCard[warning="true"] { border-color: #88614b; }
 QFrame#gameTile { background: rgba(17, 28, 46, 238); border: 1px solid rgba(121, 151, 199, 75); border-radius: 14px; }
