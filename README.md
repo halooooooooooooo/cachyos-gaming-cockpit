@@ -1,11 +1,21 @@
 # CachyOS Gaming Cockpit
 
-**Version 0.5.0** — a local-first gaming control center for CachyOS / Arch Linux and KDE Plasma.
+**Version 0.6.0** — a local-first gaming control center for CachyOS / Arch Linux and KDE Plasma.
 
-## What's new in v0.5.0
+## What's new in v0.6.0
 
-- Added a per-game Launch Options Composer with GameMode, MangoHud, local capture, sharpening, NGX, DLSS preset and Proton selections. Generated commands remain editable and are only saved or applied when explicitly requested.
-- Added Game Logo Studio with offline SVG wordmarks, eight styles, six palettes, emblem choices, import, per-game assignment, and SVG / transparent PNG export.
+- Consolidated the navigation into Overview, Game Library, Performance, Optimization Center, System & Security, Gaming Tools, Saved Profiles and Settings. The standalone Launch Composer, native game icon resolution and duplicate Sessions destinations have been removed.
+- Rebuilt the overview and game library with a more focused dark-glass layout, clearer spacing, smaller live-status surfaces and one per-game launch editor in the Library.
+- Game artwork now resolves locally from a Steam icon cache, matching Linux desktop-entry icon, or embedded Windows executable icon. If no native icon is found, the artwork stays empty. The app no longer generates user-authored logos or fetches generic artwork from the internet.
+- Combined session history and analysis into Performance. Selecting a game session plots actual MangoHud frametime samples with 60 FPS / 30 FPS reference lines, and exposes average / p95 readings and the full session detail inspector. The graph is explicitly a MangoHud log-sample timeline, not a fabricated per-frame trace.
+- Replaced package presence checks with read-only `pacman -Qkk` checks for missing files and detectable size / checksum / metadata mismatches. Gaming-stack and full-system scans run in the background. The repair flow only offers package reinstall for packages with reported warnings; this is not filesystem repair and never runs fsck.
+- Added an optional ClamAV tab under System & Security. If `clamscan` is missing, the user is asked whether to install `clamav`. The user chooses the folder, watches live scan output and receives a clean / detection / error result. It does not remove, move or quarantine files. Missing virus definitions trigger an explicit offer to run `freshclam`.
+- Added a focused Optimization Center with one-click, per-game GameMode recommendation and reversible Gaming / Quiet power profiles. Every Steam launch modification requires confirmation, checks Steam is closed and creates a timestamped backup.
+- Driver checks remain under System & Security; scheduled fresh checks can be disabled, and updates are never installed in the background.
+
+## Previous v0.5.0 additions
+
+- Added a per-game launch settings editor in the Game Library for GameMode, MangoHud, local capture, sharpening, NGX, DLSS preset and Proton selections.
 - Added automatic process-aware Steam game session tracking. The Cockpit starts a session only after a running process matches an installed Steam game AppID or installation / Proton path; the Steam client itself is ignored.
 - Added background MangoHud CSV session summaries for average FPS, 1% and 0.1% lows, min/max FPS, average and p99 frametime, GPU / CPU load and temperatures, GPU power, VRAM, RAM and available clock data. A session detail inspector exposes the full saved summary and its raw CSV path. Missing metrics remain blank; original captures stay local.
 - Added configurable Gaming and Quiet power profiles through power-profiles-daemon, with previous-state restoration. Automatic gaming power switching is off by default and can be enabled separately.
@@ -14,7 +24,7 @@
 - Expanded the theme collection with Cyberpunk, Emerald Pulse, Crimson Core and Obsidian; elevated hero panels and cards with layered shadows, stronger gradients and blue-violet glow.
 - Expanded MangoHud metric persistence with SQLite schema migrations that preserve previously recorded performance history.
 
-## What's included from v0.4.1
+## Existing capabilities retained
 
 - Premium Steam library grid with locally cached cover artwork, search, favorites, launch shortcuts and game-profile selection.
 - Opt-in, per-game MangoHud CSV capture for FPS, 1% lows, frametimes, GPU load, VRAM and temperatures. Summaries are stored in a local SQLite database; online uploads are disabled.
@@ -54,6 +64,8 @@ Install runtime dependencies:
 sudo pacman -S --needed python pyside6
 ```
 
+Optional: install `pacman-contrib` for fresh, isolated graphics package checks. Install ClamAV only when you choose to scan: the System & Security page offers `clamav` installation on demand. MangoHud is required for game FPS / frametime captures.
+
 For fresh isolated NVIDIA / AMD graphics package checks, also install `pacman-contrib`:
 
 ```fish
@@ -92,7 +104,7 @@ Launch:
 
 ## Telemetry notes
 
-CPU and RAM are read from Linux `/proc`. NVIDIA metrics are read with `nvidia-smi`. The app samples every two seconds. Playtime starts only after an installed Steam game process is positively matched. FPS / frametime and hardware session metrics come from MangoHud CSV captures written while the game is running; they are available only when MangoHud was injected into that game's launch command. No missing values are estimated. Sparkline graphs show recent live hardware samples collected since the Cockpit was opened.
+CPU and RAM are read from Linux `/proc`. NVIDIA metrics are read with `nvidia-smi`. The app samples live CPU and memory every two seconds. Playtime starts only after an installed Steam game process is positively matched. FPS / frametime and hardware session metrics come from MangoHud CSV captures written while the game is running; they are available only when MangoHud was injected into that game's launch command. No missing values are estimated. Sparkline graphs show recent live hardware samples collected since the Cockpit was opened.
 
 ## Uninstall
 
