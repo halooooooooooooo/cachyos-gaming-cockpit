@@ -81,7 +81,11 @@ def apply_profile(profile: str, path: Path | None = None, automatic: bool = Fals
     state = _read_state(target)
     # Keep the first previous state until it is restored. Re-applying a profile
     # must not replace the original state with the already modified value.
-    if not state.get("previous"):
+    if automatic:
+        # Session automation restores the profile that was active immediately
+        # before the game started, even when a manual preset was active before it.
+        state = {"previous": current}
+    elif not state.get("previous"):
         state = {"previous": current}
     code, message = _run(["powerprofilesctl", "set", profile])
     if code != 0:
