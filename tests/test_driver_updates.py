@@ -55,11 +55,7 @@ class DriverUpdateTests(unittest.TestCase):
             "vendor": "NVIDIA", "name": "NVIDIA GPU", "pci_id": "0000:01:00.0",
             "kernel_driver": "nouveau",
         }
-        with patch.object(driver_updates, "detect_gpus", return_value=[gpu]), \\
-             patch.object(driver_updates, "installed_packages", return_value={"nvidia-utils": "590.10-1"}), \\
-             patch.object(driver_updates, "pending_updates", return_value={
-                 "updates": {}, "source": "checkupdates", "fresh": True, "error": ""
-             }):
+        with patch.object(driver_updates, "detect_gpus", return_value=[gpu]), patch.object(driver_updates, "installed_packages", return_value={"nvidia-utils": "590.10-1"}), patch.object(driver_updates, "pending_updates", return_value={"updates": {}, "source": "checkupdates", "fresh": True, "error": ""}):
             result = driver_updates.check_driver_updates()
             self.assertEqual(result["devices"][0]["status"], "unknown")
 
