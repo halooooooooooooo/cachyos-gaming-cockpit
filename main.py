@@ -1407,7 +1407,7 @@ class MainWindow(QMainWindow):
                    r"DXVK_NVAPI_DRS_NGX_DLSS_SR_OVERRIDE=\S+", r"DXVK_NVAPI_DRS_SL_DLSS_OVERRIDE=\S+",
                    r"DXVK_NVAPI_DRS_NGX_DLSS_SR_OVERRIDE_RENDER_PRESET_SELECTION=\S+",
                    r"DXVK_NVAPI_SET_NGX_DEBUG_OPTIONS=\S+", r"ENABLE_VKBASALT=\S+"]
-        current = re.sub(r"MANGOHUD_CONFIGFILE=(?:\"[^\"]*\"|'[^']*'|\\S+)", "", current)
+        current = re.sub(r"MANGOHUD_CONFIGFILE=(?:\"[^\"]*\"|'[^']*'|\S+)", "", current)
         for pattern in managed: current = re.sub(pattern, "", current)
         current = re.sub(r"\s+", " ", current).strip()
         prefix = []
@@ -1440,6 +1440,8 @@ class MainWindow(QMainWindow):
         if steam.detect_steam_running(): QMessageBox.warning(self, "Close Steam first", "Fully exit Steam, including its tray icon, before applying settings."); return
         if self.record_perf_check.isChecked() and "MANGOHUD_CONFIGFILE=" not in self.launch_editor.toPlainText():
             self.generate_launch_options()
+            if "MANGOHUD_CONFIGFILE=" not in self.launch_editor.toPlainText():
+                return
         proton = self.proton_combo.currentText().replace(" (not detected)", "")
         try: backups = steam.write_game_settings(self.selected_game, self.launch_editor.toPlainText(), proton)
         except Exception as exc: QMessageBox.critical(self, "Steam update failed", str(exc)); return

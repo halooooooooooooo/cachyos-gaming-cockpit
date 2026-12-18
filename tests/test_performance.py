@@ -46,7 +46,8 @@ class MangoHudParserTests(unittest.TestCase):
             self.assertIn("autostart_log=1", text)
             self.assertIn("permit_upload=0", text)
             self.assertIn("output_folder=", text)
-            self.assertIn("12345", str(config.parent))
+            self.assertEqual(config.name, "12345.conf")
+            self.assertTrue((Path(folder) / "mangohud-logs" / "12345").is_dir())
 
 
 if __name__ == "__main__":
