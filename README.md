@@ -1,9 +1,13 @@
 # CachyOS Gaming Cockpit
 
-**Version 0.3.0** — a local-first gaming control center for CachyOS / Arch Linux and KDE Plasma.
+**Version 0.4.0** — a local-first gaming control center for CachyOS / Arch Linux and KDE Plasma.
 
-## What's new in v0.3.0
+## What's new in v0.4.0
 
+- Premium Steam library grid with locally cached cover artwork, search, favorites, launch shortcuts and game-profile selection.
+- Opt-in, per-game MangoHud CSV capture for FPS, 1% lows, frametimes, GPU load, VRAM and temperatures. Summaries are stored in a local SQLite database; online uploads are disabled.
+- Conservative per-game bottleneck indicators and suggestions derived from real MangoHud samples. They are heuristics, not hardware diagnoses or automatic graphics-setting changes.
+- Versioned plugin API (v1) for additional Python pages from ~/.local/share/cachyos-gaming-cockpit/plugins; plugins can be added or removed without rebuilding the core application.
 - Five persistent themes: Midnight Glass, Aurora, Violet Haze, Ember and Arctic.
 - Frosted-acrylic inspired translucent panels, rounded borders, soft shadows and subtle page fade transitions. Qt Widgets does not provide true backdrop blur for ordinary widgets; this is a translucent acrylic-style treatment, not compositor blur.
 - Expanded Steam library with collection metrics, search, A–Z/recently-installed sorting, favorites, and filters for saved profiles, custom Proton and AION 2.
@@ -82,7 +86,7 @@ The uninstaller removes the app, executable, desktop entry and app icon but pres
 ## Development checks
 
 ```fish
-python -m py_compile main.py steam.py profiles.py vdf.py system_tools.py tool_catalog.py health_checks.py
+python -m py_compile main.py steam.py profiles.py vdf.py system_tools.py tool_catalog.py health_checks.py artwork.py performance.py plugin_api.py plugin_manager.py
 python -m unittest discover -s tests
 ```
 
@@ -96,3 +100,14 @@ python -m unittest discover -s tests
 - [UMU launcher package](https://archlinux.org/packages/multilib/x86_64/umu-launcher/)
 - [Shelly CLI / CachyOS package management](https://wiki.cachyos.org/configuration/post_install_setup/)
 - [ProtonUp-Qt project and AUR options](https://github.com/DavidoTek/ProtonUp-Qt)
+
+
+## Plugins
+
+Create a Python file in ~/.local/share/cachyos-gaming-cockpit/plugins/ with a create_plugin(main_window) factory. See plugins/README.md for the API v1 example. Plugins execute as your desktop user; only install code you trust.
+
+## Performance history
+
+To record a game's benchmark, select it in Game Library, enable the MangoHud recording checkbox, generate launch options, then save or apply the options. Steam must be fully closed before applying. The next launch automatically starts local MangoHud logging. Reopen the Cockpit and rescan to import completed CSV sessions. The app does not upload files. The local parser computes average FPS, a bottom-one-percent FPS average, average and 99th-percentile frametime, and available GPU sensor summaries.
+
+The bottleneck hints use CPU/GPU utilization and available memory measurements. They are deliberately conservative; they do not claim to identify a single cause from one run and do not automatically edit in-game graphics options.

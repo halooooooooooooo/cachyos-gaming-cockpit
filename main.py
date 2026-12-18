@@ -11,9 +11,9 @@ import sys
 import time
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, QSize, QPropertyAnimation, QEasingCurve, QThread, Signal
+from PySide6.QtCore import Qt, QTimer, QSize, QPropertyAnimation, QEasingCurve, QThread, Signal, QObject, QRunnable, QThreadPool
 from PySide6.QtGui import (
-    QAction, QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen,
+    QAction, QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap,
 )
 from PySide6.QtWidgets import (
     QApplication, QAbstractItemView, QCheckBox, QComboBox, QFormLayout,
@@ -29,10 +29,14 @@ import steam
 import system_tools
 import tool_catalog
 import health_checks
+import artwork
+import performance
+import plugin_manager
 import json
+import shlex
 
 APP_NAME = "CachyOS Gaming Cockpit"
-APP_VERSION = "0.3.0"
+APP_VERSION = "0.4.0"
 
 STYLE = r"""
 * { font-family: Inter, "Noto Sans", sans-serif; }
@@ -57,6 +61,12 @@ QFrame#hero { background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #173b54, s
 QFrame#sidebarCard { background: #13223a; border: 1px solid #263c5b; border-radius: 13px; }
 QFrame#toolCard { background: rgba(17, 28, 47, 224); border: 1px solid rgba(125, 157, 202, 76); border-radius: 15px; }
 QFrame#toolCard[warning="true"] { border-color: #76533f; }
+QFrame#gameTile { background: rgba(17, 28, 47, 235); border: 1px solid #293c58; border-radius: 15px; }
+QFrame#gameTile:hover { border-color: #55749d; background: #14233a; }
+QFrame#gameTile[selected="true"] { border: 2px solid #4de0c6; background: #162d3e; }
+QLabel#coverPlaceholder { background: #0b1423; color: #68809e; border: 1px solid #24364f; border-radius: 10px; font-weight: 900; letter-spacing: 1px; }
+QLabel#tileTitle { color: #f3f6ff; font-size: 13px; font-weight: 900; }
+QLabel#tileMeta { color: #8195b3; font-size: 10px; }
 QFrame#softPanel { background: rgba(14, 23, 39, 218); border: 1px solid rgba(125, 157, 202, 65); border-radius: 13px; }
 QFrame#glassPanel { background: rgba(20, 31, 54, 218); border: 1px solid rgba(160, 185, 230, 90); border-radius: 18px; }
 QLabel#bigNumber { font-size: 31px; font-weight: 950; color: #f4f7ff; }
@@ -269,6 +279,122 @@ class MetricCard(QFrame):
             self.bar.setValue(int(max(0, min(100, percent))))
 
 
+
+class ArtworkLabel(QLabel):
+    """Aspect-fill artwork label that keeps the original cover proportions."""
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._source_pixmap = None
+        self.setObjectName("coverPlaceholder")
+        self.setAlignment(Qt.AlignCenter)
+        self.setText("◈\nSTEAM COVER")
+        self.setMinimumHeight(150)
+        self.setStyleSheet("background:#0b1423;color:#68809e;border:1px solid #24364f;border-radius:10px;font-weight:900;letter-spacing:1px")
+
+    def set_artwork(self, path: str | None):
+        pixmap = QPixmap(path) if path else QPixmap()
+        self._source_pixmap = pixmap if not pixmap.isNull() else None
+        self._render_artwork()
+
+    def _render_artwork(self):
+        if self._source_pixmap is None or self.width() < 2 or self.height() < 2:
+            self.setPixmap(QPixmap())
+            self.setText("◈\nSTEAM COVER")
+            return
+        scaled = self._source_pixmap.scaled(self.size(), Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+        x = max(0, (scaled.width() - self.width()) // 2)
+        y = max(0, (scaled.height() - self.height()) // 2)
+        self.setText("")
+        self.setPixmap(scaled.copy(x, y, self.width(), self.height()))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._render_artwork()
+
+
+class GameTile(QFrame):
+    activated = Signal(str)
+    launch_requested = Signal(str)
+    favorite_requested = Signal(str)
+
+    def __init__(self, game: steam.SteamGame, favorite: bool = False, benchmarked: bool = False, parent=None):
+        super().__init__(parent)
+        self.appid = game.appid
+        self.setObjectName("gameTile")
+        self.setProperty("selected", False)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setMinimumWidth(145)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(9, 9, 9, 10)
+        layout.setSpacing(7)
+        self.cover = ArtworkLabel()
+        self.cover.setFixedHeight(205)
+        self.cover.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        layout.addWidget(self.cover)
+        title_row = QHBoxLayout()
+        self.title = QLabel(game.name)
+        self.title.setObjectName("tileTitle")
+        self.title.setWordWrap(True)
+        self.title.setMinimumHeight(34)
+        self.title.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        title_row.addWidget(self.title, 1)
+        self.favorite_button = QPushButton("★" if favorite else "☆")
+        self.favorite_button.setObjectName("chip")
+        self.favorite_button.setFixedWidth(38)
+        self.favorite_button.setToolTip("Toggle favorite")
+        self.favorite_button.clicked.connect(lambda: self.favorite_requested.emit(self.appid))
+        title_row.addWidget(self.favorite_button)
+        layout.addLayout(title_row)
+        size_text = human_bytes(game.size_on_disk) if game.size_on_disk else "Installed"
+        self.meta = QLabel(f"{size_text}  ·  AppID {game.appid}")
+        self.meta.setObjectName("tileMeta")
+        self.meta.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        layout.addWidget(self.meta)
+        action_row = QHBoxLayout()
+        badge = QLabel("BENCHMARKED" if benchmarked else "STEAM")
+        badge.setObjectName("eyebrow")
+        badge.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        action_row.addWidget(badge, 1)
+        self.launch_button = QPushButton("▶  Play")
+        self.launch_button.setObjectName("primary")
+        self.launch_button.setFixedHeight(32)
+        self.launch_button.clicked.connect(lambda: self.launch_requested.emit(self.appid))
+        action_row.addWidget(self.launch_button)
+        layout.addLayout(action_row)
+
+    def set_selected(self, selected: bool):
+        self.setProperty("selected", bool(selected))
+        self.style().unpolish(self)
+        self.style().polish(self)
+
+    def set_favorite(self, favorite: bool):
+        self.favorite_button.setText("★" if favorite else "☆")
+
+    def set_artwork(self, path: str | None):
+        self.cover.set_artwork(path)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.activated.emit(self.appid)
+        super().mousePressEvent(event)
+
+
+class ArtworkSignals(QObject):
+    finished = Signal(str, str)
+
+
+class ArtworkTask(QRunnable):
+    def __init__(self, appid: str):
+        super().__init__()
+        self.appid = appid
+        self.signals = ArtworkSignals()
+
+    def run(self):
+        path = artwork.fetch_artwork(self.appid) or ""
+        self.signals.finished.emit(self.appid, path)
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -285,6 +411,10 @@ class MainWindow(QMainWindow):
         self.optimization_checks = {}
         self._loading_game = False
         self.tool_cards: dict[str, dict] = {}
+        self.artwork_pool = QThreadPool(self); self.artwork_pool.setMaxThreadCount(4)
+        self.artwork_requested: set[str] = set()
+        self.artwork_attempted: set[str] = set()
+        self.game_tiles: dict[str, GameTile] = {}
         self._build_ui()
         self._setup_tray()
         self.refresh_games()
@@ -335,11 +465,14 @@ class MainWindow(QMainWindow):
         self.gpu_badge.setStyleSheet("background:#13243a;border:1px solid #29405e;border-radius:9px;padding:9px;color:#9deede;font-size:10px;font-weight:850")
         side.addWidget(self.gpu_badge); side.addSpacing(16)
         self.nav_buttons = {}
+        self.loaded_plugins, self.plugin_errors = plugin_manager.load_plugins(self)
         nav_items = [
             ("overview", "⌂", "Overview"), ("library", "▣", "Game library"),
             ("profiles", "◈", "Game profiles"), ("tools", "⌘", "Gaming tools"),
             ("performance", "⌁", "Performance"), ("health", "✧", "System health"), ("settings", "⚙", "Settings"),
         ]
+        for plugin in self.loaded_plugins:
+            nav_items.append((f"plugin:{plugin.plugin_id}", plugin.icon, plugin.name))
         for key, glyph, label in nav_items:
             button = QPushButton(f"{glyph}    {label}"); button.setObjectName("nav")
             button.setProperty("active", key == "overview")
@@ -358,6 +491,16 @@ class MainWindow(QMainWindow):
             "profiles": self._make_profiles(), "tools": self._make_tools(),
             "performance": self._make_performance(), "health": self._make_health(), "settings": self._make_settings(),
         }
+        for plugin in self.loaded_plugins:
+            key = f"plugin:{plugin.plugin_id}"
+            try:
+                plugin_page = plugin.create_page(self)
+                if not isinstance(plugin_page, QWidget):
+                    raise TypeError("create_page(parent) must return a QWidget.")
+            except Exception as exc:
+                plugin_page = QLabel(f"Plugin {plugin.name} could not be loaded.\n\n{exc}")
+                plugin_page.setWordWrap(True); plugin_page.setContentsMargins(28, 28, 28, 28)
+            self.page_map[key] = plugin_page
         for page in self.page_map.values(): self.pages.addWidget(page)
         shell.addWidget(sidebar); shell.addWidget(self.pages, 1)
         self.show_page("overview")
@@ -451,54 +594,91 @@ class MainWindow(QMainWindow):
 
     # ---------- Game library ----------
     def _make_library(self):
-        page, layout = self._scroll_page("Game library", "Your installed games, compatibility setup and per-title tuning — all in one place.")
+        page, layout = self._scroll_page("Game library", "A proper visual home for your Steam collection, with cover art, one-click launch and per-game tuning.")
         hero = QFrame(); hero.setObjectName("hero"); hl = QHBoxLayout(hero); hl.setContentsMargins(22, 18, 22, 18)
-        left = QVBoxLayout(); eyebrow = QLabel("YOUR STEAM COLLECTION  /  GAME CONTROL"); eyebrow.setObjectName("eyebrow")
-        self.library_headline = QLabel("Your library, organized."); self.library_headline.setObjectName("heroTitle")
+        left = QVBoxLayout()
+        eyebrow = QLabel("YOUR STEAM COLLECTION  /  PICK UP WHERE YOU LEFT OFF"); eyebrow.setObjectName("eyebrow")
+        self.library_headline = QLabel("Your games. Your setup."); self.library_headline.setObjectName("heroTitle")
         self.library_subtitle = QLabel("Scanning Steam libraries…"); self.library_subtitle.setObjectName("heroSubtitle")
         left.addWidget(eyebrow); left.addWidget(self.library_headline); left.addWidget(self.library_subtitle); hl.addLayout(left, 1)
-        scan = QPushButton("↻  Scan libraries"); scan.setObjectName("primary"); scan.clicked.connect(self.refresh_games); hl.addWidget(scan)
+        scan = QPushButton("↻  Scan library"); scan.setObjectName("primary"); scan.clicked.connect(self.refresh_games); hl.addWidget(scan)
         layout.addWidget(hero)
+
         stats = QGridLayout(); stats.setSpacing(10)
-        self.library_total = MetricCard("Installed games", "—", "Across detected Steam libraries", "#56d6c2")
+        self.library_total = MetricCard("Installed games", "—", "Across Steam libraries", "#56d6c2")
         self.library_profiles = MetricCard("Saved profiles", "0", "Per-game Cockpit profiles", "#b99aff")
         self.library_proton = MetricCard("Custom Proton", "0", "Detected compatibility tools", "#83a8ff")
-        self.library_roots = MetricCard("Steam libraries", "0", "Detected library locations", "#f4c56b")
-        for i, card in enumerate([self.library_total, self.library_profiles, self.library_proton, self.library_roots]): stats.addWidget(card, 0, i)
+        self.library_roots = MetricCard("Game libraries", "0", "Steam install locations", "#f4c56b")
+        for i, card in enumerate([self.library_total, self.library_profiles, self.library_proton, self.library_roots]):
+            stats.addWidget(card, 0, i)
         layout.addLayout(stats)
+
         toolbar = QHBoxLayout()
-        self.game_search = QLineEdit(); self.game_search.setPlaceholderText("⌕   Search by game title or AppID…"); self.game_search.textChanged.connect(self.filter_games)
-        self.game_filter = QComboBox(); self.game_filter.addItems(["All games", "Favorites", "With saved profile", "Custom Proton", "AION 2"]); self.game_filter.currentTextChanged.connect(self.filter_games)
-        self.game_sort = QComboBox(); self.game_sort.addItems(["A–Z", "Recently installed"]); self.game_sort.currentTextChanged.connect(self.filter_games)
-        toolbar.addWidget(self.game_search, 1); toolbar.addWidget(self.game_filter); toolbar.addWidget(self.game_sort); layout.addLayout(toolbar)
-        split = QSplitter(Qt.Horizontal)
-        self.game_table = QTableWidget(0, 4); self.game_table.setHorizontalHeaderLabels(["GAME", "APPID", "LIBRARY", "PROFILE"])
-        self.game_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
-        for col in (1, 2, 3): self.game_table.horizontalHeader().setSectionResizeMode(col, QHeaderView.ResizeToContents)
-        self.game_table.setSelectionBehavior(QAbstractItemView.SelectRows); self.game_table.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.game_table.setEditTriggers(QAbstractItemView.NoEditTriggers); self.game_table.itemSelectionChanged.connect(self.select_game_from_table)
-        self.game_table.setAlternatingRowColors(True); self.game_table.setSortingEnabled(False); self.game_table.verticalHeader().setVisible(False); self.game_table.verticalHeader().setDefaultSectionSize(43); split.addWidget(self.game_table)
-        details = QWidget(); dl = QVBoxLayout(details); dl.setContentsMargins(14, 4, 4, 4); dl.setSpacing(10)
-        detail_card = QFrame(); detail_card.setObjectName("glassPanel"); dcl = QVBoxLayout(detail_card); dcl.setContentsMargins(17, 16, 17, 16)
-        self.game_name = QLabel("Select a game"); self.game_name.setObjectName("sectionTitle"); self.game_name.setStyleSheet("font-size:20px;font-weight:950")
-        self.game_meta = QLabel("Choose a title to inspect its install path, launch settings and compatibility tool."); self.game_meta.setObjectName("muted"); self.game_meta.setWordWrap(True)
+        self.game_search = QLineEdit(); self.game_search.setPlaceholderText("⌕   Search your games…"); self.game_search.textChanged.connect(self.filter_games)
+        self.game_filter = QComboBox()
+        self.game_filter.addItems(["All games", "Favorites", "With saved profile", "Tracked performance", "Custom Proton", "AION 2"])
+        self.game_filter.currentTextChanged.connect(self.filter_games)
+        self.game_sort = QComboBox(); self.game_sort.addItems(["A–Z", "Recently installed"])
+        self.game_sort.currentTextChanged.connect(self.filter_games)
+        toolbar.addWidget(self.game_search, 1); toolbar.addWidget(self.game_filter); toolbar.addWidget(self.game_sort)
+        layout.addLayout(toolbar)
+
+        split = QSplitter(Qt.Horizontal); split.setChildrenCollapsible(False)
+        collection = QFrame(); collection.setObjectName("softPanel")
+        collection_layout = QVBoxLayout(collection); collection_layout.setContentsMargins(14, 13, 14, 14); collection_layout.setSpacing(10)
+        self._section_header(collection_layout, "YOUR GAMES", "Steam library artwork · cached locally")
+        self.game_scroll = QScrollArea(); self.game_scroll.setWidgetResizable(True); self.game_scroll.setFrameShape(QFrame.NoFrame)
+        self.game_grid_host = QWidget()
+        self.game_grid = QGridLayout(self.game_grid_host); self.game_grid.setContentsMargins(2, 2, 4, 4); self.game_grid.setSpacing(12)
+        self.game_scroll.setWidget(self.game_grid_host); self.game_scroll.setMinimumHeight(560)
+        collection_layout.addWidget(self.game_scroll, 1); split.addWidget(collection)
+
+        details = QWidget(); details.setMinimumWidth(420)
+        dl = QVBoxLayout(details); dl.setContentsMargins(12, 3, 2, 3); dl.setSpacing(9)
+        detail_card = QFrame(); detail_card.setObjectName("glassPanel")
+        dcl = QVBoxLayout(detail_card); dcl.setContentsMargins(15, 14, 15, 14); dcl.setSpacing(7)
+        self.game_detail_art = ArtworkLabel(); self.game_detail_art.setFixedHeight(150); dcl.addWidget(self.game_detail_art)
+        self.game_name = QLabel("Select a game"); self.game_name.setObjectName("sectionTitle")
+        self.game_name.setStyleSheet("font-size:20px;font-weight:950")
+        self.game_meta = QLabel("Choose a cover to inspect its install path, launch settings and compatibility tool.")
+        self.game_meta.setObjectName("muted"); self.game_meta.setWordWrap(True)
         dcl.addWidget(QLabel("SELECTED GAME  /  PROFILE EDITOR")); dcl.addWidget(self.game_name); dcl.addWidget(self.game_meta)
         quick_actions = QHBoxLayout()
-        self.launch_game_btn = QPushButton("▶  Launch in Steam"); self.launch_game_btn.setObjectName("primary"); self.launch_game_btn.clicked.connect(self.launch_selected_game)
+        self.launch_game_btn = QPushButton("▶  Launch in Steam"); self.launch_game_btn.setObjectName("primary")
+        self.launch_game_btn.clicked.connect(self.launch_selected_game)
         self.open_game_folder_btn = QPushButton("Open folder"); self.open_game_folder_btn.clicked.connect(self.open_selected_game_folder)
         self.favorite_btn = QPushButton("☆ Favorite"); self.favorite_btn.clicked.connect(self.toggle_favorite)
-        self.aion2_preset_btn = QPushButton("Load AION 2 tuned setup"); self.aion2_preset_btn.setObjectName("ghost"); self.aion2_preset_btn.clicked.connect(self.load_aion2_profile); self.aion2_preset_btn.setVisible(False)
-        for w in (self.launch_game_btn, self.open_game_folder_btn, self.favorite_btn, self.aion2_preset_btn): quick_actions.addWidget(w)
-        dcl.addLayout(quick_actions); dl.addWidget(detail_card)
-        self.launch_editor = QPlainTextEdit(); self.launch_editor.setPlaceholderText("Example: mangohud gamemoderun %command%"); self.launch_editor.setMinimumHeight(105); dl.addWidget(QLabel("STEAM LAUNCH OPTIONS")); dl.addWidget(self.launch_editor)
+        for widget in (self.launch_game_btn, self.open_game_folder_btn, self.favorite_btn):
+            quick_actions.addWidget(widget)
+        dcl.addLayout(quick_actions)
+        self.game_perf_summary = QLabel("No benchmark recorded for this game yet.")
+        self.game_perf_summary.setObjectName("muted"); self.game_perf_summary.setWordWrap(True)
+        self.game_advice_label = QLabel("Turn on local MangoHud logging to build a per-game performance baseline.")
+        self.game_advice_label.setObjectName("muted"); self.game_advice_label.setWordWrap(True)
+        dcl.addWidget(self.game_perf_summary); dcl.addWidget(self.game_advice_label)
+        self.build_profile_btn = QPushButton("✦  Build recommended launch profile")
+        self.build_profile_btn.clicked.connect(self.prepare_recommended_profile); dcl.addWidget(self.build_profile_btn)
+        self.aion2_preset_btn = QPushButton("Load AION 2 tuned setup"); self.aion2_preset_btn.setObjectName("ghost")
+        self.aion2_preset_btn.clicked.connect(self.load_aion2_profile); self.aion2_preset_btn.setVisible(False); dcl.addWidget(self.aion2_preset_btn)
+        dl.addWidget(detail_card)
+
+        self.launch_editor = QPlainTextEdit(); self.launch_editor.setPlaceholderText("Example: mangohud gamemoderun %command%")
+        self.launch_editor.setMinimumHeight(75); dl.addWidget(QLabel("STEAM LAUNCH OPTIONS")); dl.addWidget(self.launch_editor)
         controls = QGridLayout()
         self.sharpen_check = QCheckBox("NVIDIA sharpening"); self.sharpen_check.setChecked(True)
         self.sharpen_value = QSpinBox(); self.sharpen_value.setRange(0, 100); self.sharpen_value.setValue(40); self.sharpen_value.setSuffix("%")
         self.mangohud_check = QCheckBox("MangoHud"); self.gamemode_check = QCheckBox("GameMode")
         self.ngx_check = QCheckBox("NGX updater"); self.ngx_check.setChecked(True)
-        controls.addWidget(self.sharpen_check, 0, 0); controls.addWidget(self.sharpen_value, 0, 1); controls.addWidget(self.mangohud_check, 1, 0); controls.addWidget(self.gamemode_check, 1, 1); controls.addWidget(self.ngx_check, 2, 0); dl.addLayout(controls)
+        controls.addWidget(self.sharpen_check, 0, 0); controls.addWidget(self.sharpen_value, 0, 1)
+        controls.addWidget(self.mangohud_check, 1, 0); controls.addWidget(self.gamemode_check, 1, 1)
+        controls.addWidget(self.ngx_check, 2, 0); dl.addLayout(controls)
+        self.record_perf_check = QCheckBox("Record FPS, 1% lows, frametimes and temperatures")
+        self.record_perf_check.setToolTip("Opt-in MangoHud CSV logging. Files and summaries stay on this computer; uploads are disabled.")
+        self.record_perf_check.setEnabled(bool(shutil.which("mangohud")))
+        dl.addWidget(self.record_perf_check)
         form = QFormLayout(); self.preset_combo = QComboBox()
-        for label, value in [("K · Quality / Balanced", "render_preset_k"), ("Latest recommended", "render_preset_latest"), ("M · experimental", "render_preset_m"), ("L · experimental", "render_preset_l"), ("No preset override", "")]: self.preset_combo.addItem(label, value)
+        for label, value in [("K · Quality / Balanced", "render_preset_k"), ("Latest recommended", "render_preset_latest"), ("M · experimental", "render_preset_m"), ("L · experimental", "render_preset_l"), ("No preset override", "")]:
+            self.preset_combo.addItem(label, value)
         self.proton_combo = QComboBox(); self.proton_combo.addItem("Steam default")
         form.addRow("DLSS render preset", self.preset_combo); form.addRow("Compatibility tool", self.proton_combo); dl.addLayout(form)
         buttons = QGridLayout()
@@ -506,9 +686,13 @@ class MainWindow(QMainWindow):
         self.copy_btn = QPushButton("Copy options"); self.copy_btn.clicked.connect(self.copy_launch_options)
         self.save_profile_btn = QPushButton("Save local profile"); self.save_profile_btn.clicked.connect(self.save_game_profile)
         self.apply_btn = QPushButton("Apply to Steam"); self.apply_btn.setObjectName("primary"); self.apply_btn.clicked.connect(self.apply_to_steam)
-        buttons.addWidget(self.generate_btn, 0, 0); buttons.addWidget(self.copy_btn, 0, 1); buttons.addWidget(self.save_profile_btn, 1, 0); buttons.addWidget(self.apply_btn, 1, 1); dl.addLayout(buttons)
-        note = QLabel("Steam must be fully closed before applying. A timestamped backup is created before writing."); note.setObjectName("muted"); note.setWordWrap(True); dl.addWidget(note)
-        dl.addStretch(1); split.addWidget(details); split.setSizes([480, 700]); layout.addWidget(split, 1)
+        buttons.addWidget(self.generate_btn, 0, 0); buttons.addWidget(self.copy_btn, 0, 1)
+        buttons.addWidget(self.save_profile_btn, 1, 0); buttons.addWidget(self.apply_btn, 1, 1); dl.addLayout(buttons)
+        note = QLabel("Steam must be fully closed before applying. A timestamped backup is created before writing.")
+        note.setObjectName("muted"); note.setWordWrap(True); dl.addWidget(note)
+        dl.addStretch(1)
+        split.addWidget(details); split.setSizes([780, 560]); split.setStretchFactor(0, 3); split.setStretchFactor(1, 2)
+        layout.addWidget(split, 1)
         self._set_game_detail_enabled(False)
         return page
 
@@ -586,30 +770,52 @@ class MainWindow(QMainWindow):
         return {"Performance": "↗", "Monitoring": "◉", "Compatibility": "⇄", "Launchers": "▣", "Capture": "●", "Advanced": "⚡", "System": "⌘"}.get(category, "◈")
 
     def _make_performance(self):
-        page, layout = self._scroll_page("Performance lab", "Watch real sensor data and inspect your system before and after a game session.")
+        page, layout = self._scroll_page("Performance lab", "Live system sensors plus saved, per-game MangoHud sessions and evidence-based optimization hints.")
         grid = QGridLayout(); grid.setSpacing(12)
         self.perf_cpu = MetricCard("CPU utilization", "—", "Overall load", "#55d9c5")
         self.perf_gpu = MetricCard("GPU utilization", "—", "NVIDIA telemetry", "#829cff")
         self.perf_temp = MetricCard("GPU temperature", "—", "GPU core temperature", "#ffa36f")
         self.perf_power = MetricCard("GPU power", "—", "Board power draw", "#c09cff")
-        for i, c in enumerate([self.perf_cpu, self.perf_gpu, self.perf_temp, self.perf_power]): grid.addWidget(c, 0, i)
+        for i, card in enumerate([self.perf_cpu, self.perf_gpu, self.perf_temp, self.perf_power]):
+            grid.addWidget(card, 0, i)
         layout.addLayout(grid)
         charts = QHBoxLayout(); charts.setSpacing(13)
         cpu_box = QFrame(); cpu_box.setObjectName("card"); cl = QVBoxLayout(cpu_box); cl.setContentsMargins(18, 16, 18, 16)
-        self._section_header(cl, "CPU load", "Recent samples")
+        self._section_header(cl, "CPU load", "Recent live samples")
         self.cpu_spark_perf = Sparkline("#55d9c5"); cl.addWidget(self.cpu_spark_perf); charts.addWidget(cpu_box)
         gpu_box = QFrame(); gpu_box.setObjectName("card"); gl = QVBoxLayout(gpu_box); gl.setContentsMargins(18, 16, 18, 16)
-        self._section_header(gl, "GPU load", "Recent samples")
+        self._section_header(gl, "GPU load", "Recent live samples")
         self.gpu_spark_perf = Sparkline("#829cff"); gl.addWidget(self.gpu_spark_perf); charts.addWidget(gpu_box)
         layout.addLayout(charts)
+
+        history = QFrame(); history.setObjectName("card"); hl = QVBoxLayout(history); hl.setContentsMargins(18, 16, 18, 16)
+        self._section_header(hl, "Per-game benchmark history", "Imported from local MangoHud CSV logs")
+        self.performance_info = QLabel("Enable per-game logging in Game Library. The Cockpit never fabricates FPS or uploads benchmark files.")
+        self.performance_info.setObjectName("muted"); self.performance_info.setWordWrap(True); hl.addWidget(self.performance_info)
+        self.perf_table = QTableWidget(0, 6)
+        self.perf_table.setHorizontalHeaderLabels(["GAME", "AVG FPS", "1% LOW", "AVG FRAME", "GPU TEMP", "BOTTLENECK"])
+        self.perf_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        for col in range(1, 6):
+            self.perf_table.horizontalHeader().setSectionResizeMode(col, QHeaderView.ResizeToContents)
+        self.perf_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.perf_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.perf_table.verticalHeader().setVisible(False); self.perf_table.setMinimumHeight(230)
+        hl.addWidget(self.perf_table)
+        actions = QHBoxLayout()
+        self.open_benchmark_folder_btn = QPushButton("Open local benchmark folder")
+        self.open_benchmark_folder_btn.clicked.connect(lambda: self.open_local_folder(performance.data_root() / "mangohud-logs"))
+        actions.addWidget(self.open_benchmark_folder_btn); actions.addStretch(1)
+        export = QPushButton("Export live telemetry CSV"); export.clicked.connect(self.export_telemetry)
+        button = QPushButton("Refresh diagnostics"); button.clicked.connect(self.refresh_diagnostics)
+        actions.addWidget(export); actions.addWidget(button); hl.addLayout(actions)
+        layout.addWidget(history)
+
         diag = QFrame(); diag.setObjectName("card"); dl = QVBoxLayout(diag); dl.setContentsMargins(18, 16, 18, 16)
         self._section_header(dl, "Hardware diagnostics", "Read-only system checks")
-        self.diag_text = QPlainTextEdit(); self.diag_text.setReadOnly(True); self.diag_text.setMinimumHeight(180); dl.addWidget(self.diag_text)
-        actions = QHBoxLayout()
-        export = QPushButton("Export telemetry CSV"); export.clicked.connect(self.export_telemetry)
-        button = QPushButton("Refresh diagnostics"); button.clicked.connect(self.refresh_diagnostics)
-        actions.addWidget(export); actions.addStretch(1); actions.addWidget(button); dl.addLayout(actions)
-        layout.addWidget(diag); self.refresh_diagnostics(); return page
+        self.diag_text = QPlainTextEdit(); self.diag_text.setReadOnly(True); self.diag_text.setMinimumHeight(140); dl.addWidget(self.diag_text)
+        layout.addWidget(diag)
+        self.refresh_diagnostics()
+        return page
 
     def _make_health(self):
         page, layout = self._scroll_page("System health & tuning", "Careful checks for package integrity and practical gaming optimizations. Nothing is repaired or changed without your approval.")
@@ -647,6 +853,11 @@ class MainWindow(QMainWindow):
         self._section_header(il, "Appearance · frosted glass themes")
         theme_row = QHBoxLayout(); theme_label = QLabel("Cockpit theme"); self.theme_combo = QComboBox(); self.theme_combo.addItems(["Midnight Glass", "Aurora", "Violet Haze", "Ember", "Arctic"]); self.theme_combo.setCurrentText(self.preferences.get("theme", "Midnight Glass")); self.theme_combo.currentTextChanged.connect(self.apply_theme); theme_row.addWidget(theme_label); theme_row.addWidget(self.theme_combo); theme_row.addStretch(1); il.addLayout(theme_row)
         self.theme_status = QLabel("Theme preferences are stored locally."); self.theme_status.setObjectName("muted"); il.addWidget(self.theme_status)
+        self._section_header(il, "Plugin modules · API v1")
+        plugin_status = QLabel(f"{len(self.loaded_plugins)} plugin(s) loaded · {len(self.plugin_errors)} error(s) · {plugin_manager.plugin_directory()}")
+        plugin_status.setObjectName("muted"); plugin_status.setWordWrap(True); il.addWidget(plugin_status)
+        plugin_security = QLabel("Plugins are local Python code and run with your desktop-user permissions. Review every plugin before installing it.")
+        plugin_security.setObjectName("muted"); plugin_security.setWordWrap(True); il.addWidget(plugin_security)
         self._section_header(il, "System environment")
         self.settings_labels = []
         for caption, value in [
@@ -665,6 +876,8 @@ class MainWindow(QMainWindow):
             "Game discovery and telemetry are read-only.",
             "Package installation opens a visible terminal; you approve pacman or Shelly prompts yourself.",
             "Steam launch-option and Proton changes require Steam to be fully closed and create timestamped backups.",
+            "Per-game MangoHud logs are opt-in, stay under the local user data directory and have online uploads disabled.",
+            "FPS and frametime history comes only from MangoHud CSV captures; missing data is displayed as unavailable, never estimated.",
             "The Cockpit does not edit game binaries, anti-cheat files, Proton DLLs, kernel modules or NVIDIA driver settings.",
             "AUR packages are community-maintained. Review their PKGBUILDs and build prompts before approving.",
         ]
@@ -865,102 +1078,291 @@ class MainWindow(QMainWindow):
     # ---------- library ----------
     def refresh_games(self):
         self.games, self.scan_errors = steam.discover_games()
-        if hasattr(self, "game_table"): self._populate_game_table()
+        for game in self.games:
+            performance.ingest_logs(game.appid, game.name)
+        if hasattr(self, "game_grid"):
+            self._populate_game_grid()
         if hasattr(self, "recent_list"):
             self.recent_list.clear()
             for game in self.games[:10]:
-                item = QListWidgetItem(f"▣  {game.name}   ·   AppID {game.appid}"); item.setData(Qt.UserRole, game.appid); self.recent_list.addItem(item)
-            if not self.games: self.recent_list.addItem("No Steam games found. Open Steam and rescan.")
-        if hasattr(self, "hero_title"): self.hero_title.setText(f"{len(self.games)} Steam games discovered.")
+                item = QListWidgetItem(f"▣  {game.name}   ·   AppID {game.appid}")
+                item.setData(Qt.UserRole, game.appid); self.recent_list.addItem(item)
+            if not self.games:
+                self.recent_list.addItem("No Steam games found. Open Steam and rescan.")
+        if hasattr(self, "hero_title"):
+            self.hero_title.setText(f"{len(self.games)} games ready to play.")
         if hasattr(self, "library_total"):
             self.library_total.set_metric(str(len(self.games)), "Across detected Steam libraries")
             self.library_profiles.set_metric(str(len(self.profile_data.get("games", {}))), "Saved per-game profiles")
             self.library_proton.set_metric(str(len(steam.installed_compat_tools())), "Custom compatibility tools")
             self.library_roots.set_metric(str(len({str(g.steamapps) for g in self.games})), "Detected game library folders")
-            self.library_subtitle.setText(f"{len(self.games)} installed titles · {len({str(g.steamapps) for g in self.games})} game library folders · {len(steam.installed_compat_tools())} custom Proton tools")
-        if hasattr(self, "diag_text"): self.refresh_diagnostics()
+            self.library_subtitle.setText(
+                f"{len(self.games)} installed titles · {len({str(g.steamapps) for g in self.games})} libraries · "
+                f"{len(steam.installed_compat_tools())} custom Proton tools"
+            )
+        self.refresh_performance_history()
+        if self.selected_game:
+            self.refresh_game_performance(self.selected_game.appid)
+        if hasattr(self, "diag_text"):
+            self.refresh_diagnostics()
 
-    def _populate_game_table(self):
-        if not hasattr(self, "game_table"): return
-        self.game_table.setRowCount(0); query = self.game_search.text().strip().lower()
+    def _populate_game_grid(self):
+        if not hasattr(self, "game_grid"):
+            return
+        while self.game_grid.count():
+            item = self.game_grid.takeAt(0)
+            widget = item.widget()
+            if widget:
+                widget.deleteLater()
+        self.game_tiles.clear()
+        query = self.game_search.text().strip().lower()
         mode = self.game_filter.currentText() if hasattr(self, "game_filter") else "All games"
         games = list(self.games)
         if hasattr(self, "game_sort") and self.game_sort.currentText() == "Recently installed":
-            games.sort(key=lambda g: g.manifest.stat().st_mtime if g.manifest.exists() else 0, reverse=True)
-        else: games.sort(key=lambda g: g.name.lower())
+            games.sort(key=lambda game: game.manifest.stat().st_mtime if game.manifest.exists() else 0, reverse=True)
+        else:
+            games.sort(key=lambda game: game.name.casefold())
         favorites = set(self.profile_data.get("favorites", []))
+        visible = []
         for game in games:
-            if query and query not in game.name.lower() and query not in game.appid: continue
+            if query and query not in game.name.casefold() and query not in game.appid:
+                continue
             saved = game.appid in self.profile_data.get("games", {})
             _, proton = steam.read_game_settings(game)
-            if mode == "Favorites" and game.appid not in favorites: continue
-            if mode == "With saved profile" and not saved: continue
-            if mode == "Custom Proton" and not proton: continue
-            if mode == "AION 2" and game.appid != "141207476": continue
-            row = self.game_table.rowCount(); self.game_table.insertRow(row)
-            values = [game.name, game.appid, game.steamapps.parent.name, "Saved profile" if saved else (proton or "Steam default")]
-            for col, text in enumerate(values):
-                item = QTableWidgetItem(text)
-                if col == 0: item.setData(Qt.UserRole, game.appid)
-                self.game_table.setItem(row, col, item)
-        self.game_table.resizeRowsToContents()
+            history = performance.latest_summary(game.appid)
+            if mode == "Favorites" and game.appid not in favorites:
+                continue
+            if mode == "With saved profile" and not saved:
+                continue
+            if mode == "Tracked performance" and not history:
+                continue
+            if mode == "Custom Proton" and not proton:
+                continue
+            if mode == "AION 2" and game.appid != "141207476":
+                continue
+            visible.append((game, bool(history)))
+        if not visible:
+            empty = QLabel("No games match this view.\nTry another filter or scan your Steam libraries.")
+            empty.setObjectName("muted"); empty.setAlignment(Qt.AlignCenter); empty.setMinimumHeight(180)
+            self.game_grid.addWidget(empty, 0, 0, 1, 2)
+            return
+        columns = 3 if self.width() >= 1320 else 2
+        for index, (game, benchmarked) in enumerate(visible):
+            tile = GameTile(game, game.appid in favorites, benchmarked, self.game_grid_host)
+            tile.activated.connect(self.select_game_from_grid)
+            tile.launch_requested.connect(self.launch_game_by_appid)
+            tile.favorite_requested.connect(self.toggle_favorite_for_appid)
+            tile.set_selected(bool(self.selected_game and self.selected_game.appid == game.appid))
+            self.game_tiles[game.appid] = tile
+            row, column = divmod(index, columns)
+            self.game_grid.addWidget(tile, row, column)
+            self._request_game_artwork(game.appid, tile)
+        for column in range(columns):
+            self.game_grid.setColumnStretch(column, 1)
 
-    def filter_games(self, _text): self._populate_game_table()
+    def _request_game_artwork(self, appid: str, tile: GameTile | None = None):
+        cached = artwork.cached_artwork_path(appid)
+        if cached:
+            if tile:
+                tile.set_artwork(str(cached))
+            if self.selected_game and self.selected_game.appid == appid and hasattr(self, "game_detail_art"):
+                self.game_detail_art.set_artwork(str(cached))
+            return
+        if appid in self.artwork_requested or appid in self.artwork_attempted:
+            return
+        self.artwork_requested.add(appid)
+        task = ArtworkTask(appid)
+        task.signals.finished.connect(self._artwork_loaded)
+        self.artwork_pool.start(task)
+
+    def _artwork_loaded(self, appid: str, path: str):
+        self.artwork_requested.discard(appid)
+        self.artwork_attempted.add(appid)
+        if not path:
+            return
+        tile = self.game_tiles.get(appid)
+        if tile:
+            tile.set_artwork(path)
+        if self.selected_game and self.selected_game.appid == appid and hasattr(self, "game_detail_art"):
+            self.game_detail_art.set_artwork(path)
+
+    def filter_games(self, *_):
+        self._populate_game_grid()
 
     def toggle_favorite(self):
-        if not self.selected_game: return
-        favorites = set(self.profile_data.get("favorites", [])); appid = self.selected_game.appid
-        if appid in favorites: favorites.remove(appid)
-        else: favorites.add(appid)
-        self.profile_data["favorites"] = sorted(favorites); profiles.save_profiles(self.profile_data)
-        self.favorite_btn.setText("★ Favorited" if appid in favorites else "☆ Favorite")
-        self._populate_game_table()
+        if self.selected_game:
+            self.toggle_favorite_for_appid(self.selected_game.appid)
 
-    def select_game_from_table(self):
-        rows = self.game_table.selectionModel().selectedRows()
-        if not rows: return
-        appid = self.game_table.item(rows[0].row(), 0).data(Qt.UserRole)
-        game = next((g for g in self.games if g.appid == appid), None)
-        if game: self.load_game(game)
+    def toggle_favorite_for_appid(self, appid: str):
+        favorites = set(self.profile_data.get("favorites", []))
+        if appid in favorites:
+            favorites.remove(appid)
+        else:
+            favorites.add(appid)
+        self.profile_data["favorites"] = sorted(favorites)
+        profiles.save_profiles(self.profile_data)
+        if self.selected_game and self.selected_game.appid == appid:
+            self.favorite_btn.setText("★ Favorited" if appid in favorites else "☆ Favorite")
+        self._populate_game_grid()
+
+    def select_game_from_grid(self, appid: str):
+        game = next((item for item in self.games if item.appid == appid), None)
+        if game:
+            self.load_game(game)
+
+    def launch_game_by_appid(self, appid: str):
+        self.select_game_from_grid(appid)
+        self.launch_selected_game()
 
     def open_game_from_recent(self, item):
         appid = item.data(Qt.UserRole)
         self.show_page("library")
-        for row in range(self.game_table.rowCount()):
-            if self.game_table.item(row, 0).data(Qt.UserRole) == appid: self.game_table.selectRow(row); return
+        self.select_game_from_grid(str(appid))
 
     def _set_game_detail_enabled(self, enabled: bool):
-        for widget in [self.launch_editor, self.sharpen_check, self.sharpen_value, self.mangohud_check, self.gamemode_check,
-                       self.ngx_check, self.preset_combo, self.proton_combo, self.generate_btn, self.copy_btn,
-                       self.save_profile_btn, self.apply_btn, self.launch_game_btn, self.open_game_folder_btn, self.aion2_preset_btn, self.favorite_btn]: widget.setEnabled(enabled)
+        for widget in [
+            self.launch_editor, self.sharpen_check, self.sharpen_value, self.mangohud_check,
+            self.gamemode_check, self.ngx_check, self.record_perf_check, self.preset_combo,
+            self.proton_combo, self.generate_btn, self.copy_btn, self.save_profile_btn,
+            self.apply_btn, self.launch_game_btn, self.open_game_folder_btn, self.aion2_preset_btn,
+            self.favorite_btn, self.build_profile_btn,
+        ]:
+            widget.setEnabled(enabled)
+        if enabled:
+            self.record_perf_check.setEnabled(bool(shutil.which("mangohud")))
+
+    def refresh_game_performance(self, appid: str):
+        if not hasattr(self, "game_perf_summary"):
+            return
+        summary = performance.latest_summary(appid)
+        if not summary:
+            self.game_perf_summary.setText("No recorded session yet · FPS is never estimated.")
+            self.game_advice_label.setText("Enable MangoHud logging, play a representative session, then scan the library to import the CSV.")
+            return
+        def metric(key, suffix=""):
+            value = summary.get(key)
+            return f"{value:.1f}{suffix}" if isinstance(value, (int, float)) else "—"
+        self.game_perf_summary.setText(
+            f"AVG FPS  {metric('avg_fps')}   ·   1% LOW  {metric('one_percent_low')}   ·   "
+            f"AVG FRAME  {metric('avg_frametime_ms', ' ms')}   ·   GPU TEMP  {metric('max_gpu_temp', ' °C')}"
+        )
+        gpu = self.monitor.gpu()
+        _, ram_total_bytes = self.monitor.memory()
+        ram_used_mb = summary.get("avg_ram_mb")
+        ram_pct = (ram_used_mb / (ram_total_bytes / (1024 * 1024)) * 100) if ram_total_bytes and ram_used_mb is not None else None
+        assessment = performance.assess_bottleneck(
+            summary,
+            total_vram_mb=(gpu.get("mem_total") if gpu else None),
+            ram_used_pct=ram_pct,
+        )
+        self.game_advice_label.setText(
+            f"{assessment['title']} — {assessment['detail']} "
+            "This is a heuristic from the recorded capture, not a hardware diagnosis."
+        )
+
+    def refresh_performance_history(self):
+        if not hasattr(self, "perf_table"):
+            return
+        summaries = performance.latest_summaries()
+        by_appid = {row["appid"]: row for row in summaries}
+        self.perf_table.setRowCount(0)
+        gpu = self.monitor.gpu()
+        for game in self.games:
+            row_data = by_appid.get(game.appid)
+            if not row_data:
+                continue
+            assessment = performance.assess_bottleneck(
+                row_data,
+                total_vram_mb=(gpu.get("mem_total") if gpu else None),
+            )
+            values = [
+                game.name,
+                f"{row_data['avg_fps']:.1f}" if row_data.get("avg_fps") is not None else "—",
+                f"{row_data['one_percent_low']:.1f}" if row_data.get("one_percent_low") is not None else "—",
+                f"{row_data['avg_frametime_ms']:.2f} ms" if row_data.get("avg_frametime_ms") is not None else "—",
+                f"{row_data['max_gpu_temp']:.0f} °C" if row_data.get("max_gpu_temp") is not None else "—",
+                assessment["title"],
+            ]
+            index = self.perf_table.rowCount()
+            self.perf_table.insertRow(index)
+            for column, value in enumerate(values):
+                cell = QTableWidgetItem(value)
+                cell.setData(Qt.UserRole, game.appid)
+                cell.setToolTip(f"{row_data['samples']} samples · {row_data['game_name']}")
+                self.perf_table.setItem(index, column, cell)
+        self.perf_table.resizeRowsToContents()
+        if not summaries and hasattr(self, "performance_info"):
+            self.performance_info.setText(
+                "No MangoHud CSV sessions imported yet. Enable per-game logging from Game Library and launch a game. "
+                "Benchmark files remain local; online uploads are disabled."
+            )
+
+    def prepare_recommended_profile(self):
+        if not self.selected_game:
+            return
+        summary = performance.latest_summary(self.selected_game.appid)
+        gpu = self.monitor.gpu()
+        assessment = performance.assess_bottleneck(summary, total_vram_mb=(gpu.get("mem_total") if gpu else None))
+        if shutil.which("gamemoderun") and assessment["kind"] != "gpu":
+            self.gamemode_check.setChecked(True)
+        if shutil.which("mangohud"):
+            self.mangohud_check.setChecked(True)
+            self.record_perf_check.setChecked(True)
+        self.generate_launch_options()
+        QMessageBox.information(
+            self, "Recommended launch profile prepared",
+            "The Cockpit prepared reversible GameMode/MangoHud options where available. "
+            "Review the command, then choose Save Profile or Apply to Steam yourself. "
+            "Graphics settings and driver controls are not changed automatically."
+        )
 
     def load_game(self, game: steam.SteamGame):
-        self.selected_game = game; launch, proton_tool = steam.read_game_settings(game)
-        self._loading_game = True; profile = self.profile_data.get("games", {}).get(game.appid)
+        self.selected_game = game
+        launch, proton_tool = steam.read_game_settings(game)
+        self._loading_game = True
+        profile = self.profile_data.get("games", {}).get(game.appid)
         if profile:
-            launch = profile.get("launch_options", launch); proton_tool = profile.get("proton_tool", proton_tool)
-        self.launch_editor.setPlainText(launch); self.game_name.setText(game.name)
+            launch = profile.get("launch_options", launch)
+            proton_tool = profile.get("proton_tool", proton_tool)
+        self.launch_editor.setPlainText(launch)
+        self.game_name.setText(game.name)
         self.game_meta.setText(f"AppID {game.appid}  ·  {game.path}\n" + ("Saved local profile loaded" if profile else "Loaded from Steam localconfig.vdf"))
-        self.proton_combo.clear(); self.proton_combo.addItem("Steam default")
-        for tool in steam.installed_compat_tools(): self.proton_combo.addItem(tool)
+        cached = artwork.cached_artwork_path(game.appid)
+        self.game_detail_art.set_artwork(str(cached) if cached else None)
+        if not cached:
+            self._request_game_artwork(game.appid)
+        self.proton_combo.clear()
+        self.proton_combo.addItem("Steam default")
+        for tool in steam.installed_compat_tools():
+            self.proton_combo.addItem(tool)
         if proton_tool:
             idx = self.proton_combo.findText(proton_tool)
-            if idx < 0: self.proton_combo.addItem(f"{proton_tool} (not detected)"); idx = self.proton_combo.count() - 1
+            if idx < 0:
+                self.proton_combo.addItem(f"{proton_tool} (not detected)")
+                idx = self.proton_combo.count() - 1
             self.proton_combo.setCurrentIndex(idx)
-        else: self.proton_combo.setCurrentIndex(0)
+        else:
+            self.proton_combo.setCurrentIndex(0)
         self.sharpen_check.setChecked("__GL_SHARPEN_ENABLE=1" in launch)
-        m = re.search(r"__GL_SHARPEN_VALUE=(\d+)", launch)
-        if m: self.sharpen_value.setValue(int(m.group(1)))
+        match = re.search(r"__GL_SHARPEN_VALUE=(\d+)", launch)
+        if match:
+            self.sharpen_value.setValue(int(match.group(1)))
         self.mangohud_check.setChecked("mangohud" in launch.lower())
         self.gamemode_check.setChecked("gamemoderun" in launch.lower())
         self.ngx_check.setChecked("PROTON_ENABLE_NGX_UPDATER=1" in launch)
-        pm = re.search(r"DXVK_NVAPI_DRS_NGX_DLSS_SR_OVERRIDE_RENDER_PRESET_SELECTION=([^\s]+)", launch)
-        if pm:
-            idx = self.preset_combo.findData(pm.group(1))
-            if idx >= 0: self.preset_combo.setCurrentIndex(idx)
-        self._loading_game = False; self._set_game_detail_enabled(True)
+        self.record_perf_check.setChecked(bool(profile.get("record_performance", False)) if profile else "MANGOHUD_CONFIGFILE=" in launch)
+        preset_match = re.search(r"DXVK_NVAPI_DRS_NGX_DLSS_SR_OVERRIDE_RENDER_PRESET_SELECTION=([^\s]+)", launch)
+        if preset_match:
+            idx = self.preset_combo.findData(preset_match.group(1))
+            if idx >= 0:
+                self.preset_combo.setCurrentIndex(idx)
+        self._loading_game = False
+        self._set_game_detail_enabled(True)
         self.favorite_btn.setText("★ Favorited" if game.appid in set(self.profile_data.get("favorites", [])) else "☆ Favorite")
         self.aion2_preset_btn.setVisible(game.appid == "141207476")
+        for appid, tile in self.game_tiles.items():
+            tile.set_selected(appid == game.appid)
+        self.refresh_game_performance(game.appid)
         self.refresh_stats()
 
     def load_aion2_profile(self):
@@ -1005,6 +1407,7 @@ class MainWindow(QMainWindow):
                    r"DXVK_NVAPI_DRS_NGX_DLSS_SR_OVERRIDE=\S+", r"DXVK_NVAPI_DRS_SL_DLSS_OVERRIDE=\S+",
                    r"DXVK_NVAPI_DRS_NGX_DLSS_SR_OVERRIDE_RENDER_PRESET_SELECTION=\S+",
                    r"DXVK_NVAPI_SET_NGX_DEBUG_OPTIONS=\S+", r"ENABLE_VKBASALT=\S+"]
+        current = re.sub(r"MANGOHUD_CONFIGFILE=(?:\"[^\"]*\"|'[^']*'|\\S+)", "", current)
         for pattern in managed: current = re.sub(pattern, "", current)
         current = re.sub(r"\s+", " ", current).strip()
         prefix = []
@@ -1012,8 +1415,14 @@ class MainWindow(QMainWindow):
         if self.ngx_check.isChecked(): prefix.append("PROTON_ENABLE_NGX_UPDATER=1")
         preset = self.preset_combo.currentData()
         if preset: prefix += ["DXVK_NVAPI_DRS_NGX_DLSS_SR_OVERRIDE=on", "DXVK_NVAPI_DRS_SL_DLSS_OVERRIDE=on", f"DXVK_NVAPI_DRS_NGX_DLSS_SR_OVERRIDE_RENDER_PRESET_SELECTION={preset}"]
+        if self.record_perf_check.isChecked():
+            if not shutil.which("mangohud"):
+                QMessageBox.warning(self, "MangoHud missing", "Install MangoHud from Gaming Tools before enabling per-game logging.")
+                return
+            config_path = performance.write_mangohud_config(self.selected_game.appid)
+            prefix.append(f"MANGOHUD_CONFIGFILE={shlex.quote(str(config_path))}")
         if not current: current = "%command%"
-        for wrapper, checked in [("mangohud", self.mangohud_check.isChecked()), ("gamemoderun", self.gamemode_check.isChecked())]:
+        for wrapper, checked in [("mangohud", self.mangohud_check.isChecked() or self.record_perf_check.isChecked()), ("gamemoderun", self.gamemode_check.isChecked())]:
             if checked and wrapper not in current.lower():
                 current = current.replace("%command%", f"{wrapper} %command%") if "%command%" in current else f"{wrapper} {current} %command%"
         self.launch_editor.setPlainText(" ".join(prefix + [current]).strip())
@@ -1023,12 +1432,14 @@ class MainWindow(QMainWindow):
 
     def save_game_profile(self):
         if not self.selected_game: return
-        self.profile_data.setdefault("games", {})[self.selected_game.appid] = {"name": self.selected_game.name, "launch_options": self.launch_editor.toPlainText(), "proton_tool": self.proton_combo.currentText().replace(" (not detected)", "")}
+        self.profile_data.setdefault("games", {})[self.selected_game.appid] = {"name": self.selected_game.name, "launch_options": self.launch_editor.toPlainText(), "proton_tool": self.proton_combo.currentText().replace(" (not detected)", ""), "record_performance": self.record_perf_check.isChecked()}
         profiles.save_profiles(self.profile_data); QMessageBox.information(self, "Saved", f"Saved local profile for {self.selected_game.name}. Steam has not been changed.")
 
     def apply_to_steam(self):
         if not self.selected_game: return
         if steam.detect_steam_running(): QMessageBox.warning(self, "Close Steam first", "Fully exit Steam, including its tray icon, before applying settings."); return
+        if self.record_perf_check.isChecked() and "MANGOHUD_CONFIGFILE=" not in self.launch_editor.toPlainText():
+            self.generate_launch_options()
         proton = self.proton_combo.currentText().replace(" (not detected)", "")
         try: backups = steam.write_game_settings(self.selected_game, self.launch_editor.toPlainText(), proton)
         except Exception as exc: QMessageBox.critical(self, "Steam update failed", str(exc)); return
@@ -1046,7 +1457,7 @@ class MainWindow(QMainWindow):
         if not self.selected_game: QMessageBox.information(self, "Select a game", "Open Game Library and select a game first."); return
         name = self.profile_name.text().strip()
         if not name: QMessageBox.warning(self, "Name required", "Enter a profile name."); return
-        self.profile_data.setdefault("templates", {})[name] = {"launch_options": self.launch_editor.toPlainText(), "proton_tool": self.proton_combo.currentText().replace(" (not detected)", ""), "source_game": self.selected_game.name}
+        self.profile_data.setdefault("templates", {})[name] = {"launch_options": self.launch_editor.toPlainText(), "proton_tool": self.proton_combo.currentText().replace(" (not detected)", ""), "source_game": self.selected_game.name, "record_performance": self.record_perf_check.isChecked()}
         profiles.save_profiles(self.profile_data); self.profile_name.clear(); self.refresh_profiles()
 
     def describe_template(self, current, previous=None):
@@ -1059,7 +1470,7 @@ class MainWindow(QMainWindow):
         if not item: return
         if not self.selected_game: QMessageBox.information(self, "Select a game", "Select a destination game in Game Library first."); return
         data = self.profile_data.get("templates", {}).get(item.text(), {})
-        self.launch_editor.setPlainText(data.get("launch_options", "")); proton = data.get("proton_tool", "Steam default")
+        self.launch_editor.setPlainText(data.get("launch_options", "")); self.record_perf_check.setChecked(bool(data.get("record_performance", False))); proton = data.get("proton_tool", "Steam default")
         idx = self.proton_combo.findText(proton)
         if idx < 0 and proton != "Steam default": self.proton_combo.addItem(proton + " (not detected)"); idx = self.proton_combo.count() - 1
         if idx >= 0: self.proton_combo.setCurrentIndex(idx)
@@ -1145,6 +1556,13 @@ class MainWindow(QMainWindow):
     def open_mangohud_folder(self):
         path = Path.home() / ".config/MangoHud"; path.mkdir(parents=True, exist_ok=True)
         subprocess.Popen(["xdg-open", str(path)])
+
+    def open_local_folder(self, path: Path):
+        try:
+            path.mkdir(parents=True, exist_ok=True)
+            subprocess.Popen(["xdg-open", str(path)], start_new_session=True)
+        except OSError as exc:
+            QMessageBox.warning(self, "Couldn't open folder", str(exc))
 
     def open_tool_config(self):
         path = Path.home() / ".config/MangoHud"; path.mkdir(parents=True, exist_ok=True)
