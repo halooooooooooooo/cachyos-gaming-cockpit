@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import math
 import os
 import re
 import shutil
@@ -11,7 +12,7 @@ import sys
 import time
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, QSize, QByteArray, QThread, Signal, QObject, QRunnable, QThreadPool
+from PySide6.QtCore import Qt, QTimer, QSize, QByteArray, QThread, Signal, QObject, QRunnable, QThreadPool, QPointF, QRectF
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtGui import (
     QAction, QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QMovie,
@@ -42,19 +43,21 @@ import shlex
 
 APP_NAME = "CachyOS Gaming Cockpit"
 APP_VERSION = "0.6.1"
+APP_DIR = Path(__file__).resolve().parent
+LOGO_PATH = APP_DIR / "cockpit.svg"
 
 UI_TOKENS = {
-    # Shared visual controls. Edit these values to tune the acrylic look.
-    "background": "#080d18",
-    "panel": "#111c2e",
-    "accent": "#4de0c6",
-    "blue": "#477ff4",
-    "purple": "#ba96ff",
-    "main_radius": "16px",
-    "inner_radius": "10px",
-    "glass_alpha": "218",
-    "shadow_blur": 26,
-    "shadow_alpha": 100,
+    # Shared visual controls. Edit these values to tune the HUD look.
+    "background": "#05070d",
+    "panel": "#0c1322",
+    "accent": "#35f2d4",
+    "blue": "#4f8dff",
+    "purple": "#c169ff",
+    "main_radius": "14px",
+    "inner_radius": "8px",
+    "glass_alpha": "225",
+    "shadow_blur": 30,
+    "shadow_alpha": 110,
 }
 
 STYLE = r"""
@@ -63,25 +66,41 @@ QMainWindow, QWidget#root, QWidget#pageHost, QStackedWidget#pageStack { backgrou
 QWidget { color: #edf3ff; font-size: 13px; }
 QWidget#pageContent { background: transparent; }
 QScrollArea#pageScroll, QScrollArea#pageScroll > QWidget > QWidget { background: transparent; border: 0; }
-QFrame#sidebar { background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #121d32, stop:1 @BACKGROUND@); border-right: 1px solid rgba(131, 159, 207, 55); }
-QLabel#brand { color: #f5f8ff; font-size: 19px; font-weight: 900; letter-spacing: 1px; }
-QLabel#brandSub { color: #8194b4; font-size: 10px; font-weight: 800; letter-spacing: 2px; }
+QFrame#sidebar { background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #0b1322, stop:1 @BACKGROUND@); border-right: 1px solid rgba(90, 240, 220, 45); }
+QLabel#brand { color: #f5f8ff; font-size: 18px; font-weight: 900; letter-spacing: 3px; font-family: "JetBrains Mono", Inter, monospace; }
+QLabel#brandSub { color: @ACCENT@; font-size: 9px; font-weight: 800; letter-spacing: 3px; }
 QLabel#pageTitle { font-size: 29px; font-weight: 900; color: #f4f7ff; }
 QLabel#pageSubtitle { color: #9aabc5; font-size: 13px; }
 QLabel#muted { color: #899bb7; }
-QLabel#eyebrow { color: @ACCENT@; font-size: 10px; font-weight: 900; letter-spacing: 2px; }
+QLabel#eyebrow { color: @ACCENT@; font-size: 10px; font-weight: 900; letter-spacing: 2.4px; }
 QLabel#sectionTitle { color: #f2f6ff; font-size: 15px; font-weight: 850; }
 QLabel#heroTitle { color: white; font-size: 27px; font-weight: 900; }
 QLabel#heroSubtitle { color: #d2ddf2; font-size: 13px; }
 QLabel#metricValue { color: #f6f8ff; font-size: 26px; font-weight: 900; }
 QLabel#metricCaption { color: #9aabc5; font-size: 10px; font-weight: 850; letter-spacing: 1.4px; }
 QLabel#metricDetail { color: #8192ae; font-size: 11px; }
-QFrame#card, QFrame#toolCard, QFrame#glassPanel, QFrame#softPanel, QFrame#sidebarCard { background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 rgba(30, 45, 72, @GLASS_ALPHA@), stop:1 rgba(12, 20, 37, @GLASS_ALPHA@)); border: 1px solid rgba(148, 174, 219, 100); border-radius: @RADIUS_MAIN@; }
-QFrame#card:hover, QFrame#toolCard:hover, QFrame#glassPanel:hover { border-color: rgba(104, 151, 229, 145); }
-QFrame#hero { background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #18395b, stop:0.42 #243b68, stop:0.76 #342b5c, stop:1 #1a2947); border: 1px solid rgba(130, 164, 226, 185); border-radius: @RADIUS_MAIN@; }
-QFrame#sidebarCard { background: @PANEL@; border: 1px solid rgba(157, 176, 220, 85); border-radius: @RADIUS_INNER@; }
+QFrame#card, QFrame#toolCard, QFrame#glassPanel, QFrame#softPanel, QFrame#sidebarCard { background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 rgba(17, 28, 46, @GLASS_ALPHA@), stop:1 rgba(7, 12, 22, @GLASS_ALPHA@)); border: 1px solid rgba(90, 170, 200, 85); border-radius: @RADIUS_MAIN@; }
+QFrame#card:hover, QFrame#toolCard:hover, QFrame#glassPanel:hover { border-color: rgba(53, 242, 212, 165); }
+QFrame#hero { background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #0b2238, stop:0.42 #152445, stop:0.76 #241a3f, stop:1 #0c1730); border: 1px solid rgba(90, 200, 220, 130); border-top: 2px solid rgba(53, 242, 212, 200); border-radius: @RADIUS_MAIN@; }
+QFrame#sidebarCard { background: @PANEL@; border: 1px solid rgba(90, 170, 200, 70); border-radius: @RADIUS_INNER@; }
 QFrame#softPanel:hover { border-color: @PURPLE@; }
-QFrame#commandPanel { background: rgba(24, 34, 60, 220); border: 1px solid rgba(153, 132, 255, 105); border-radius: @RADIUS_MAIN@; }
+QFrame#commandPanel { background: rgba(14, 22, 42, 230); border: 1px solid rgba(193, 105, 255, 120); border-radius: @RADIUS_MAIN@; }
+QFrame#brainHero { background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 rgba(11, 30, 46, 248), stop:0.5 rgba(16, 24, 48, 248), stop:1 rgba(28, 18, 46, 248)); border: 1px solid rgba(53, 242, 212, 150); border-top: 2px solid @ACCENT@; border-radius: 18px; }
+QFrame#brainCard { background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 rgba(15, 24, 42, 238), stop:1 rgba(7, 12, 22, 238)); border: 1px solid rgba(90, 170, 200, 85); border-left: 3px solid rgba(90, 170, 200, 120); border-radius: 13px; }
+QFrame#brainCard[severity="ok"] { border-left: 3px solid #35f2d4; }
+QFrame#brainCard[severity="warning"] { border-left: 3px solid #f0bd78; }
+QFrame#brainCard[severity="critical"] { border-left: 3px solid #ff5f78; }
+QFrame#brainCard[severity="unknown"] { border-left: 3px solid #6c7fa3; }
+QFrame#brainCard:hover { border-color: rgba(53, 242, 212, 165); }
+QLabel#brainCardIcon { font-size: 17px; font-weight: 900; }
+QLabel#brainCardTitle { color: #f4f7ff; font-size: 13px; font-weight: 900; letter-spacing: 0.4px; }
+QLabel#brainCardDetail { color: #9aabc5; font-size: 11px; }
+QLabel#brainCardTag { font-size: 9px; font-weight: 900; letter-spacing: 1.6px; padding: 3px 8px; border-radius: 8px; }
+QLabel#brainCardTag[severity="ok"] { color: #35f2d4; background: rgba(53, 242, 212, 26); }
+QLabel#brainCardTag[severity="warning"] { color: #f0bd78; background: rgba(240, 189, 120, 26); }
+QLabel#brainCardTag[severity="critical"] { color: #ff8c98; background: rgba(255, 95, 120, 26); }
+QLabel#brainCardTag[severity="unknown"] { color: #9aabc9; background: rgba(108, 127, 163, 26); }
+QLabel#brainVerdict { color: white; font-size: 23px; font-weight: 900; }
 QFrame#healthHeroCard { background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 rgba(30, 64, 103, 245), stop:0.55 rgba(39, 52, 91, 245), stop:1 rgba(37, 31, 68, 245)); border: 1px solid rgba(131, 176, 242, 170); border-radius: 17px; }
 QFrame#healthCheckCard { background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 rgba(24, 39, 64, 238), stop:1 rgba(13, 23, 41, 238)); border: 1px solid rgba(113, 145, 194, 95); border-radius: 14px; }
 QFrame#healthCheckCard[state="scanning"] { border: 1px solid rgba(102, 171, 255, 190); background: rgba(36, 63, 101, 245); }
@@ -107,6 +126,9 @@ QLabel#logoPreview { color: #a8bad4; background: rgba(8, 16, 31, 170); border: 1
 QTableWidget#sessionTable::item { padding: 7px; }
 QLabel#bigNumber { font-size: 31px; font-weight: 950; color: #f4f7ff; }
 QPushButton#chip { background: rgba(38, 55, 83, 190); border: 1px solid rgba(130, 158, 203, 100); border-radius: @RADIUS_INNER@; padding: 7px 12px; }
+QToolButton { background: rgba(15, 24, 42, 200); color: #9aabc9; border: 1px solid rgba(90, 170, 200, 85); border-radius: @RADIUS_INNER@; padding: 6px 12px; font-weight: 750; }
+QToolButton:hover { color: #f5f8ff; border-color: @ACCENT@; }
+QToolButton:checked { color: @ACCENT@; background: rgba(53, 242, 212, 22); border-color: @ACCENT@; }
 QPushButton { background: rgba(31, 47, 73, 235); border: 1px solid rgba(105, 133, 177, 100); border-radius: @RADIUS_INNER@; padding: 9px 14px; color: #eaf1ff; font-weight: 750; }
 QPushButton:hover { background: rgba(48, 70, 106, 245); border-color: rgba(118, 163, 238, 190); }
 QPushButton:pressed { background: rgba(19, 34, 57, 250); }
@@ -114,9 +136,9 @@ QPushButton:disabled { color: #667792; background: rgba(18, 28, 44, 210); border
 QPushButton#primary { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 @BLUE@, stop:1 #6796ff); border: 1px solid rgba(157, 190, 255, 130); color: #ffffff; font-weight: 900; }
 QPushButton#primary:hover { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #6598ff, stop:1 #8bafff); border-color: #a9c5ff; }
 QPushButton#ghost { background: rgba(12, 21, 37, 125); border: 1px solid rgba(112, 141, 190, 110); }
-QPushButton#nav { text-align: left; background: transparent; border: 1px solid transparent; border-radius: @RADIUS_INNER@; padding: 12px 14px; color: #9aabc6; font-weight: 750; }
-QPushButton#nav:hover { background: rgba(49, 71, 105, 130); color: #f5f8ff; border-color: rgba(113, 147, 202, 65); }
-QPushButton#nav[active="true"] { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 rgba(48, 111, 190, 220), stop:0.62 rgba(74, 80, 159, 205), stop:1 rgba(114, 72, 155, 175)); color: #ffffff; border: 1px solid rgba(132, 178, 255, 185); }
+QPushButton#nav { text-align: left; background: transparent; border: 1px solid transparent; border-left: 2px solid transparent; border-radius: @RADIUS_INNER@; padding: 12px 14px; color: #8fa0bf; font-weight: 750; }
+QPushButton#nav:hover { background: rgba(53, 242, 212, 22); color: #f5f8ff; border-color: rgba(53, 242, 212, 55); }
+QPushButton#nav[active="true"] { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 rgba(53, 242, 212, 55), stop:0.55 rgba(79, 141, 255, 48), stop:1 rgba(193, 105, 255, 42)); color: #ffffff; border: 1px solid rgba(53, 242, 212, 120); border-left: 2px solid @ACCENT@; }
 QLineEdit, QPlainTextEdit, QComboBox, QSpinBox { background: rgba(8, 17, 32, 235); border: 1px solid rgba(91, 119, 164, 110); border-radius: @RADIUS_INNER@; padding: 9px; color: #edf3ff; selection-background-color: #315f9d; }
 QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QSpinBox:focus { border-color: @BLUE@; }
 QComboBox::drop-down { border: 0; width: 25px; }
@@ -415,6 +437,96 @@ class Sparkline(QWidget):
         painter.end()
 
 
+class NeuralPulse(QWidget):
+    """A small animated HUD core: rotating ring + breathing glow + orbit nodes.
+
+    Used as a visual 'this system is alive and thinking' centerpiece for the
+    Core Intelligence page and the cockpit hero banner.
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMinimumSize(108, 108)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self._phase = 0.0
+        self._accent = QColor("#35f2d4")
+        self._accent2 = QColor("#c169ff")
+        self._level = 0.35  # 0..1 "activity" level driving pulse intensity
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._tick)
+        self._timer.start(45)
+
+    def set_colors(self, accent: str, accent2: str):
+        self._accent = QColor(accent)
+        self._accent2 = QColor(accent2)
+        self.update()
+
+    def set_level(self, level: float):
+        self._level = max(0.0, min(1.0, level))
+
+    def _tick(self):
+        self._phase = (self._phase + 1.6) % 360
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        w, h = self.width(), self.height()
+        cx, cy = w / 2.0, h / 2.0
+        radius = min(w, h) / 2.0 - 6
+        if radius <= 4:
+            return
+
+        breathe = 0.5 + 0.5 * math.sin(math.radians(self._phase * 2))
+        core_glow = QColor(self._accent)
+        core_glow.setAlpha(int(24 + 26 * breathe))
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(core_glow)
+        painter.drawEllipse(QPointF(cx, cy), radius * (0.62 + 0.05 * breathe), radius * (0.62 + 0.05 * breathe))
+
+        outer_pen = QPen(QColor(90, 120, 160, 90), 1.4)
+        painter.setPen(outer_pen)
+        painter.setBrush(Qt.NoBrush)
+        painter.drawEllipse(QPointF(cx, cy), radius, radius)
+
+        painter.save()
+        painter.translate(cx, cy)
+        painter.rotate(self._phase)
+        dash_pen = QPen(self._accent, 2.4, Qt.SolidLine, Qt.RoundCap)
+        painter.setPen(dash_pen)
+        arc_rect = QRectF(-radius * 0.86, -radius * 0.86, radius * 1.72, radius * 1.72)
+        painter.drawArc(arc_rect, 0, 95 * 16)
+        painter.drawArc(arc_rect, 180 * 16, 95 * 16)
+        painter.restore()
+
+        painter.save()
+        painter.translate(cx, cy)
+        painter.rotate(-self._phase * 1.5)
+        dash_pen2 = QPen(self._accent2, 1.8, Qt.SolidLine, Qt.RoundCap)
+        painter.setPen(dash_pen2)
+        arc_rect2 = QRectF(-radius * 0.64, -radius * 0.64, radius * 1.28, radius * 1.28)
+        painter.drawArc(arc_rect2, 40 * 16, 70 * 16)
+        painter.drawArc(arc_rect2, 220 * 16, 70 * 16)
+        painter.restore()
+
+        for index in range(4):
+            angle = math.radians(self._phase * 0.8 + index * 90)
+            nx = cx + math.cos(angle) * radius * 0.86
+            ny = cy + math.sin(angle) * radius * 0.86
+            node_color = self._accent if index % 2 == 0 else self._accent2
+            node_pen = QPen(node_color, 1)
+            painter.setPen(node_pen)
+            glow = QColor(node_color); glow.setAlpha(60)
+            painter.setBrush(glow)
+            painter.drawEllipse(QPointF(nx, ny), 3.4, 3.4)
+
+        core = QColor(255, 255, 255)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(core)
+        painter.drawEllipse(QPointF(cx, cy), 3.2 + 1.4 * breathe, 3.2 + 1.4 * breathe)
+        painter.end()
+
+
 class MetricCard(QFrame):
     def __init__(self, title: str, value: str, subtitle: str, color: str):
         super().__init__()
@@ -624,6 +736,8 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(3000, self.start_driver_scan)
         QTimer.singleShot(0, self.poll_game_sessions)
         self.refresh_cockpit_briefing()
+        self.refresh_core_intelligence()
+        self.brain_timer = QTimer(self); self.brain_timer.timeout.connect(self.refresh_core_intelligence); self.brain_timer.start(10000)
 
     # ---------- shared layout helpers ----------
     def _scroll_page(self, title: str, subtitle: str):
@@ -696,15 +810,28 @@ class MainWindow(QMainWindow):
         shell = QHBoxLayout(root); shell.setContentsMargins(0, 0, 0, 0); shell.setSpacing(0)
         sidebar = QFrame(); sidebar.setObjectName("sidebar"); sidebar.setFixedWidth(242)
         side = QVBoxLayout(sidebar); side.setContentsMargins(17, 23, 17, 18); side.setSpacing(7)
-        brand = QLabel("◈  CACHYOS"); brand.setObjectName("brand")
-        brand_sub = QLabel("GAMING COCKPIT"); brand_sub.setObjectName("brandSub")
-        side.addWidget(brand); side.addWidget(brand_sub); side.addSpacing(22)
+        logo_row = QHBoxLayout(); logo_row.setSpacing(9)
+        logo_label = QLabel()
+        logo_pixmap = svg_pixmap(LOGO_PATH, 96, 96)
+        if not logo_pixmap.isNull():
+            logo_label.setPixmap(logo_pixmap.scaled(34, 34, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        else:
+            logo_label.setText("⌬")
+        logo_label.setFixedSize(34, 34)
+        logo_label.setAlignment(Qt.AlignCenter)
+        brand = QLabel("CACHYOS"); brand.setObjectName("brand")
+        logo_row.addWidget(logo_label)
+        logo_row.addWidget(brand)
+        logo_row.addStretch(1)
+        brand_sub = QLabel("NEURAL COCKPIT"); brand_sub.setObjectName("brandSub")
+        side.addLayout(logo_row); side.addWidget(brand_sub); side.addSpacing(22)
         self.gpu_badge = QLabel("◉  NVIDIA GPU CHECKING"); self.gpu_badge.setObjectName("muted")
         self.gpu_badge.setStyleSheet("background:#13243a;border:1px solid #29405e;border-radius:9px;padding:9px;color:#9deede;font-size:10px;font-weight:850")
         side.addWidget(self.gpu_badge); side.addSpacing(16)
         self.nav_buttons = {}
         self.loaded_plugins, self.plugin_errors = plugin_manager.load_plugins(self)
         self.nav_scroll = QScrollArea()
+        self.nav_scroll.setObjectName("pageScroll")
         self.nav_scroll.setWidgetResizable(True)
         self.nav_scroll.setFrameShape(QFrame.NoFrame)
         self.nav_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -713,6 +840,7 @@ class MainWindow(QMainWindow):
         nav_layout.setContentsMargins(0, 0, 0, 0)
         nav_layout.setSpacing(6)
         nav_items = [
+            ("brain", "⌬", "Core Intelligence"),
             ("overview", "⌂", "Overview"),
             ("library", "▣", "Game library"),
             ("performance", "⌁", "Performance"),
@@ -727,7 +855,7 @@ class MainWindow(QMainWindow):
         for key, glyph, label in nav_items:
             button = QPushButton(f"{glyph}    {label}")
             button.setObjectName("nav")
-            button.setProperty("active", key == "overview")
+            button.setProperty("active", key == "brain")
             button.clicked.connect(lambda checked=False, k=key: self.show_page(k))
             nav_layout.addWidget(button)
             self.nav_buttons[key] = button
@@ -750,6 +878,7 @@ class MainWindow(QMainWindow):
         self.pages.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.pages.setAttribute(Qt.WA_StyledBackground, True)
         self.page_map = {
+            "brain": self._make_core_intelligence(),
             "overview": self._make_overview(),
             "library": self._make_library(),
             "performance": self._make_performance(),
@@ -772,22 +901,22 @@ class MainWindow(QMainWindow):
         for page in self.page_map.values():
             page.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
             for panel in page.findChildren(QFrame):
-                if panel.graphicsEffect() is None and panel.objectName() in {"hero", "card", "glassPanel", "commandPanel", "toolCard", "healthHeroCard", "healthCheckCard", "healthFindingCard", "repairPanel"}:
+                if panel.graphicsEffect() is None and panel.objectName() in {"hero", "card", "glassPanel", "commandPanel", "toolCard", "healthHeroCard", "healthCheckCard", "healthFindingCard", "repairPanel", "brainHero", "brainCard"}:
                     glow = QGraphicsDropShadowEffect(panel)
-                    glow.setBlurRadius(32 if panel.objectName() in {"hero", "healthHeroCard"} else 23)
+                    glow.setBlurRadius(34 if panel.objectName() in {"hero", "healthHeroCard", "brainHero"} else 23)
                     glow.setOffset(0, 6)
-                    glow.setColor(QColor(71, 132, 255, 82 if panel.objectName() in {"hero", "healthHeroCard"} else 42))
+                    glow.setColor(QColor(53, 242, 212, 90 if panel.objectName() in {"hero", "healthHeroCard", "brainHero"} else 42))
                     panel.setGraphicsEffect(glow)
             self.pages.addWidget(page)
         shell.addWidget(sidebar); shell.addWidget(self.pages, 1)
-        self.show_page("overview")
-        self.apply_theme(self.preferences.get("theme", "Midnight Glass"))
+        self.show_page("brain")
+        self.apply_theme(self.preferences.get("theme", "Neural Core"))
 
     # ---------- preferences / themes ----------
     def _load_preferences(self):
         path = profiles.CONFIG_DIR / "preferences.json"
         try: return json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError): return {"theme": "Midnight Glass"}
+        except (OSError, json.JSONDecodeError): return {"theme": "Neural Core"}
 
     def save_preferences(self):
         profiles.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
@@ -795,6 +924,7 @@ class MainWindow(QMainWindow):
 
     def apply_theme(self, name: str):
         palettes = {
+            "Neural Core": {"background": "#05070d", "panel": "#0c1322", "accent": "#35f2d4", "blue": "#4f8dff", "purple": "#c169ff"},
             "Midnight Glass": {"background": "#080d18", "panel": "#111c2e", "accent": "#4de0c6", "blue": "#477ff4", "purple": "#ba96ff"},
             "Aurora": {"background": "#07131a", "panel": "#102a32", "accent": "#53e6bd", "blue": "#3e9fff", "purple": "#9a8cff"},
             "Violet Haze": {"background": "#100b1c", "panel": "#211833", "accent": "#c3a0ff", "blue": "#718cff", "purple": "#e39aff"},
@@ -805,7 +935,7 @@ class MainWindow(QMainWindow):
             "Crimson Core": {"background": "#16090e", "panel": "#2b141f", "accent": "#ff718f", "blue": "#ee8b67", "purple": "#bf86ff"},
             "Obsidian": {"background": "#090b10", "panel": "#181d27", "accent": "#d4e1f5", "blue": "#7fa9ff", "purple": "#b7a2ef"},
         }
-        tokens = {**UI_TOKENS, **palettes.get(name, palettes["Midnight Glass"])}
+        tokens = {**UI_TOKENS, **palettes.get(name, palettes["Neural Core"])}
         style = STYLE
         replacements = {
             "@BACKGROUND@": tokens["background"],
@@ -825,7 +955,251 @@ class MainWindow(QMainWindow):
         self.preferences["theme"] = name
         self.save_preferences()
         if hasattr(self, "theme_status"):
-            self.theme_status.setText(f"{name} theme active · acrylic panels and soft elevation")
+            self.theme_status.setText(f"{name} theme active · live HUD panels and signal glow")
+
+    # ---------- Core Intelligence (the Brain) ----------
+    def _make_core_intelligence(self):
+        page, layout = self._scroll_page(
+            "Core Intelligence",
+            "One synthesized read of your whole station — health, graphics, thermals, your last session, "
+            "security and power — so you always know where to look next, without digging through every tab."
+        )
+
+        hero = QFrame(); hero.setObjectName("brainHero")
+        hero_layout = QHBoxLayout(hero)
+        hero_layout.setContentsMargins(26, 22, 26, 22)
+        hero_layout.setSpacing(22)
+
+        self.brain_pulse = NeuralPulse()
+        hero_layout.addWidget(self.brain_pulse, 0, Qt.AlignVCenter)
+
+        intro = QVBoxLayout(); intro.setSpacing(8)
+        eyebrow = QLabel("STATION INTELLIGENCE  /  LIVE SYNTHESIS")
+        eyebrow.setObjectName("eyebrow")
+        self.brain_verdict = QLabel("Booting intelligence core…")
+        self.brain_verdict.setObjectName("brainVerdict")
+        self.brain_summary = QLabel("Gathering health, driver, thermal and session signals from across the cockpit.")
+        self.brain_summary.setObjectName("heroSubtitle")
+        self.brain_summary.setWordWrap(True)
+        intro.addWidget(eyebrow); intro.addWidget(self.brain_verdict); intro.addWidget(self.brain_summary)
+        hero_layout.addLayout(intro, 1)
+
+        tag_col = QVBoxLayout(); tag_col.setSpacing(6); tag_col.setAlignment(Qt.AlignTop | Qt.AlignRight)
+        self.brain_score_tag = QLabel("SYNCING")
+        self.brain_score_tag.setObjectName("brainCardTag")
+        self.brain_score_tag.setProperty("severity", "unknown")
+        self.brain_score_tag.setAlignment(Qt.AlignCenter)
+        tag_col.addWidget(self.brain_score_tag)
+        hero_layout.addLayout(tag_col)
+
+        layout.addWidget(hero)
+
+        self._section_header(layout, "SIGNAL BREAKDOWN", "Refreshes automatically as scans complete")
+        grid = QGridLayout(); grid.setSpacing(12)
+        self.brain_cards: dict[str, dict] = {}
+        domains = [
+            ("health", "⬡", "System health", "system"),
+            ("drivers", "⌁", "Graphics drivers", "optimize"),
+            ("thermal", "♨", "Thermal & power", "performance"),
+            ("session", "▣", "Last play session", "performance"),
+            ("security", "☍", "Security posture", "system"),
+            ("hardware", "✦", "Power profile", "optimize"),
+        ]
+        for index, (key, glyph, title, target) in enumerate(domains):
+            card = self._build_brain_card(key, glyph, title, target)
+            grid.addWidget(card, index // 2, index % 2)
+        layout.addLayout(grid)
+
+        footer = QFrame(); footer.setObjectName("glassPanel")
+        footer_layout = QHBoxLayout(footer)
+        footer_layout.setContentsMargins(18, 15, 18, 15)
+        note = QLabel(
+            "Core Intelligence reads the same local scans the rest of the cockpit already runs — "
+            "nothing new is collected, and nothing leaves this machine."
+        )
+        note.setObjectName("muted"); note.setWordWrap(True)
+        footer_layout.addWidget(note, 1)
+        resync_btn = QPushButton("Resync now")
+        resync_btn.clicked.connect(self.refresh_core_intelligence)
+        footer_layout.addWidget(resync_btn)
+        layout.addWidget(footer)
+
+        return page
+
+    def _build_brain_card(self, key: str, glyph: str, title: str, target_page: str):
+        card = QFrame(); card.setObjectName("brainCard"); card.setProperty("severity", "unknown")
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(16, 14, 16, 13)
+        card_layout.setSpacing(7)
+
+        top = QHBoxLayout()
+        icon = QLabel(glyph); icon.setObjectName("brainCardIcon")
+        name = QLabel(title); name.setObjectName("brainCardTitle")
+        top.addWidget(icon); top.addWidget(name); top.addStretch(1)
+        tag = QLabel("SYNCING"); tag.setObjectName("brainCardTag"); tag.setProperty("severity", "unknown")
+        top.addWidget(tag)
+        card_layout.addLayout(top)
+
+        detail = QLabel("Waiting for the first scan…")
+        detail.setObjectName("brainCardDetail")
+        detail.setWordWrap(True)
+        card_layout.addWidget(detail)
+
+        row = QHBoxLayout()
+        goto = QPushButton("Open")
+        goto.setObjectName("chip")
+        goto.clicked.connect(lambda checked=False, k=target_page: self.show_page(k))
+        row.addWidget(goto); row.addStretch(1)
+        card_layout.addLayout(row)
+
+        self.brain_cards[key] = {"frame": card, "tag": tag, "detail": detail, "severity": "unknown"}
+        return card
+
+    def _set_brain_card(self, key: str, severity: str, headline: str, detail: str):
+        card = self.brain_cards.get(key)
+        if not card:
+            return
+        card["severity"] = severity
+        frame = card["frame"]
+        frame.setProperty("severity", severity)
+        frame.style().unpolish(frame); frame.style().polish(frame)
+        tag = card["tag"]
+        tag.setText({"ok": "NOMINAL", "warning": "REVIEW", "critical": "ALERT", "unknown": "SYNCING"}.get(severity, "SYNCING"))
+        tag.setProperty("severity", severity)
+        tag.style().unpolish(tag); tag.style().polish(tag)
+        card["detail"].setText(f"<b>{headline}</b> — {detail}" if detail else f"<b>{headline}</b>")
+
+    def refresh_core_intelligence(self):
+        if not getattr(self, "brain_cards", None):
+            return
+        snapshot = self.monitor.snapshot()
+        gpu = snapshot.get("gpu")
+        cpu = snapshot.get("cpu")
+
+        # --- System health ---
+        report = getattr(self, "health_report", None)
+        if report is None:
+            self._set_brain_card("health", "unknown", "Not yet scanned", "Run a scan from System & security to populate this signal.")
+        else:
+            findings = report.get("findings", [])
+            repairable = report.get("repairable_packages", [])
+            if not findings:
+                self._set_brain_card("health", "ok", "All clear", "The latest system scan returned no findings.")
+            elif repairable:
+                self._set_brain_card("health", "warning", f"{len(findings)} finding(s)", f"{len(repairable)} package(s) have a one-click safe repair available.")
+            else:
+                self._set_brain_card("health", "warning", f"{len(findings)} finding(s)", "Diagnostic findings need a manual look — see System & security.")
+
+        # --- Graphics drivers ---
+        driver_result = getattr(self, "driver_result", None)
+        if not driver_result:
+            self._set_brain_card("drivers", "unknown", "Not yet checked", "Driver status checks run automatically shortly after launch.")
+        else:
+            devices = driver_result.get("devices", [])
+            updates = [device for device in devices if device.get("status") == "update"]
+            unverifiable = [
+                device for device in devices
+                if device.get("status") not in {"current", "update"}
+            ]
+            if not devices:
+                self._set_brain_card("drivers", "unknown", "No GPU detected", "No NVIDIA or AMD PCI graphics device was found.")
+            elif updates:
+                self._set_brain_card("drivers", "warning", f"{len(updates)} update(s) available", "Open the Optimization center to review and apply.")
+            elif unverifiable:
+                detail = "; ".join(
+                    f"{device.get('name', 'GPU')}: {device.get('detail', 'status could not be verified')}"
+                    for device in unverifiable[:2]
+                )
+                self._set_brain_card("drivers", "unknown", f"{len(unverifiable)} device(s) unverified", detail)
+            else:
+                self._set_brain_card("drivers", "ok", "Up to date", f"{len(devices)} graphics device(s) passed a fresh package check.")
+
+        # --- Thermal & power ---
+        if gpu and gpu.get("temp") is not None:
+            temp = gpu["temp"]
+            if temp >= 85:
+                self._set_brain_card("thermal", "critical", f"{temp:.0f}°C GPU", "Running hot — check case airflow and recent overclocks.")
+            elif temp >= 75:
+                self._set_brain_card("thermal", "warning", f"{temp:.0f}°C GPU", "Warm, worth watching under sustained load.")
+            else:
+                cpu_note = f"CPU utilization {cpu:.0f}% · GPU temperature below 75°C." if cpu is not None else "GPU temperature is below 75°C."
+                self._set_brain_card("thermal", "ok", f"{temp:.0f}°C GPU", cpu_note)
+        else:
+            self._set_brain_card("thermal", "unknown", "No GPU sensor", "Live temperature telemetry isn't exposed for this graphics stack.")
+
+        # --- Last play session ---
+        session = game_sessions.latest_session()
+        if not session:
+            self._set_brain_card("session", "unknown", "No sessions yet", "Launch a Steam game to start tracking playtime and performance.")
+        else:
+            game_name = session.get("game_name", "Unknown game")
+            duration = format_duration(session.get("duration_seconds"))
+            if session.get("avg_fps") is None:
+                self._set_brain_card("session", "unknown", f"{game_name} · {duration}", "Enable MangoHud capture in Library settings for FPS and frametime insight.")
+            else:
+                summary = dict(session); summary["samples"] = int(summary.get("samples") or 0)
+                assessment = performance.assess_bottleneck(summary, total_vram_mb=(gpu.get("mem_total") if gpu else None))
+                title_text = assessment.get("title", "")
+                lower = title_text.lower()
+                if "benchmark" in lower or "more samples" in lower:
+                    severity = "unknown"
+                elif "limited" in lower or "pressure" in lower:
+                    severity = "warning"
+                else:
+                    severity = "ok"
+                self._set_brain_card(
+                    "session",
+                    severity,
+                    f"{game_name} · {self._format_metric(summary.get('avg_fps'))} FPS avg",
+                    assessment.get("detail", duration),
+                )
+
+        # --- Security posture ---
+        if self.clamav_last_result:
+            message, _style = self.clamav_last_result
+            lower = message.lower()
+            if "no detections" in lower:
+                self._set_brain_card("security", "ok", "No detections", message)
+            elif "detection reported" in lower:
+                self._set_brain_card("security", "critical", "Detection reported", message)
+            else:
+                self._set_brain_card("security", "warning", "Scan incomplete", message)
+        else:
+            self._set_brain_card("security", "unknown", "Not yet scanned", "Run a ClamAV scan from System & security for a security read.")
+
+        # --- Power profile ---
+        state = hardware_profiles.inspect()
+        if state.get("supported"):
+            self._set_brain_card("hardware", "ok", state["current"].replace("-", " ").title(), "Power profile switching is available and ready in the Optimization center.")
+        else:
+            self._set_brain_card("hardware", "unknown", "Unavailable", state.get("message", "Power profile switching isn't available on this device."))
+
+        # --- Overall verdict ---
+        severities = [card["severity"] for card in self.brain_cards.values()]
+        if "critical" in severities:
+            verdict, tag_text, overall, level = "Needs attention now", "ACTION NEEDED", "critical", 0.9
+        elif "warning" in severities:
+            verdict, tag_text, overall, level = "Mostly good — a few things to review", "REVIEW SUGGESTED", "warning", 0.6
+        elif "unknown" in severities:
+            verdict, tag_text, overall, level = "Still gathering signal", "SYNCING", "unknown", 0.4
+        else:
+            verdict, tag_text, overall, level = "Everything's dialed in", "ALL NOMINAL", "ok", 0.3
+
+        if hasattr(self, "brain_verdict"):
+            self.brain_verdict.setText(verdict)
+            known = sum(1 for s in severities if s != "unknown")
+            self.brain_summary.setText(
+                f"Synthesized from {known} of {len(severities)} live signals across health, drivers, "
+                "thermals, your last session, security and power."
+            )
+            self.brain_score_tag.setText(tag_text)
+            self.brain_score_tag.setProperty("severity", overall)
+            self.brain_score_tag.style().unpolish(self.brain_score_tag)
+            self.brain_score_tag.style().polish(self.brain_score_tag)
+        if hasattr(self, "brain_pulse"):
+            self.brain_pulse.set_level(level)
+            accent_map = {"ok": ("#35f2d4", "#4f8dff"), "warning": ("#f0bd78", "#ff8c98"), "critical": ("#ff5f78", "#f0bd78"), "unknown": ("#4f8dff", "#c169ff")}
+            self.brain_pulse.set_colors(*accent_map.get(overall, ("#35f2d4", "#c169ff")))
 
     # ---------- Overview ----------
     def _make_overview(self):
@@ -985,6 +1359,7 @@ class MainWindow(QMainWindow):
         collection_layout.setSpacing(9)
         self._section_header(collection_layout, "COLLECTION", "Local game icons · no generated placeholders")
         self.game_scroll = QScrollArea()
+        self.game_scroll.setObjectName("pageScroll")
         self.game_scroll.setWidgetResizable(True)
         self.game_scroll.setFrameShape(QFrame.NoFrame)
         self.game_grid_host = QWidget()
@@ -1766,8 +2141,8 @@ class MainWindow(QMainWindow):
     def _make_settings(self):
         page, layout = self._scroll_page("Settings & safety", "Local preferences, locations and the actions the Cockpit is allowed to take.")
         identity = QFrame(); identity.setObjectName("card"); il = QVBoxLayout(identity); il.setContentsMargins(18, 16, 18, 16)
-        self._section_header(il, "Appearance · frosted glass themes")
-        theme_row = QHBoxLayout(); theme_label = QLabel("Cockpit theme"); self.theme_combo = QComboBox(); self.theme_combo.addItems(["Midnight Glass", "Aurora", "Violet Haze", "Ember", "Arctic", "Cyberpunk", "Emerald Pulse", "Crimson Core", "Obsidian"]); self.theme_combo.setCurrentText(self.preferences.get("theme", "Midnight Glass")); self.theme_combo.currentTextChanged.connect(self.apply_theme); theme_row.addWidget(theme_label); theme_row.addWidget(self.theme_combo); theme_row.addStretch(1); il.addLayout(theme_row)
+        self._section_header(il, "Appearance · HUD themes")
+        theme_row = QHBoxLayout(); theme_label = QLabel("Cockpit theme"); self.theme_combo = QComboBox(); self.theme_combo.addItems(["Neural Core", "Midnight Glass", "Aurora", "Violet Haze", "Ember", "Arctic", "Cyberpunk", "Emerald Pulse", "Crimson Core", "Obsidian"]); self.theme_combo.setCurrentText(self.preferences.get("theme", "Neural Core")); self.theme_combo.currentTextChanged.connect(self.apply_theme); theme_row.addWidget(theme_label); theme_row.addWidget(self.theme_combo); theme_row.addStretch(1); il.addLayout(theme_row)
         self.theme_status = QLabel("Theme preferences are stored locally."); self.theme_status.setObjectName("muted"); il.addWidget(self.theme_status)
         self._section_header(il, "Plugin modules · API v1")
         plugin_status = QLabel(f"{len(self.loaded_plugins)} plugin(s) loaded · {len(self.plugin_errors)} error(s) · {plugin_manager.plugin_directory()}")
@@ -1899,6 +2274,7 @@ class MainWindow(QMainWindow):
             self.overview_session_status.setText(
                 f"Last session: {saved['game_name']} · {format_duration(saved['duration_seconds'])} · {saved['capture_status']}"
             )
+        self.refresh_core_intelligence()
 
     def refresh_session_history(self):
         table = getattr(self, "session_table", None)
@@ -2189,6 +2565,7 @@ class MainWindow(QMainWindow):
         )
         self.driver_checked_label.setText(note)
         self.driver_update_btn.setEnabled(any(device.get("updates") for device in devices))
+        self.refresh_core_intelligence()
 
     def set_auto_driver_checks(self, enabled: bool):
         self.preferences["auto_driver_checks"] = bool(enabled)
@@ -2343,6 +2720,7 @@ class MainWindow(QMainWindow):
             self.clamav_log.appendPlainText(f"--- Scan summary: {message} ---")
         self.clamav_scan_btn.setEnabled(True)
         self.refresh_clamav_status()
+        self.refresh_core_intelligence()
 
     def clamav_scan_failed(self, message: str):
         self.clamav_progress.setVisible(False)
@@ -2354,6 +2732,7 @@ class MainWindow(QMainWindow):
         self.clamav_status.setStyleSheet(result_style)
         self.clamav_scan_btn.setEnabled(True)
         self.refresh_clamav_status()
+        self.refresh_core_intelligence()
 
     def update_clamav_definitions(self):
         if not security_scanner.clamav_binary():
@@ -2596,6 +2975,7 @@ class MainWindow(QMainWindow):
             "",
         )
         self.system_scan_text.setToolTip(package_db)
+        self.refresh_core_intelligence()
 
     def _health_scan_failed(self, message: str):
         self.health_scan_progress.setVisible(False)
