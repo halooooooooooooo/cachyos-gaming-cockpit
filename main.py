@@ -2341,11 +2341,15 @@ class MainWindow(QMainWindow):
         action_button = getattr(self, "optimization_apply_btn", None)
         if title_widget is None or detail_widget is None or action_button is None:
             return
+        self.optimization_action = None
         game = self.selected_game
         if game is None:
             title_widget.setText("Choose a title in Game Library")
-            detail_widget.setText("The optimizer uses the selected game's own performance history and launch profile.")
+            detail_widget.setText(
+                "Recommendations are based on the selected game's own session history and launch settings."
+            )
             action_button.setEnabled(False)
+            action_button.setText("Select a game first")
             return
 
         summary = performance.latest_summary(game.appid)
@@ -2356,40 +2360,115 @@ class MainWindow(QMainWindow):
         )
         launch = self.launch_editor.toPlainText().lower()
         has_gamemode = "gamemoderun" in launch
-        available = bool(shutil.which("gamemoderun"))
+        capture_configured = self.record_perf_check.isChecked() or "mangohud_configfile=" in launch
+        mangohud_available = bool(shutil.which("mangohud"))
+
+        if summary is None or assessment["kind"] in {"unmeasured", "inconclusive"}:
+            if capture_configured:
+                title_widget.setText(f"{game.name} · capture configuration ready")
+                detail_widget.setText(
+                    "This game is configured for local MangoHud recording. Play a representative session to build a performance baseline; no optimization will be guessed before measurements exist."
+                )
+                action_button.setEnabled(False)
+                action_button.setText("Waiting for a recorded session")
+            elif not mangohud_available:
+                title_widget.setText(f"{game.name} · performance capture unavailable")
+                detail_widget.setText(
+                    "MangoHud is not installed. Install it from Gaming Tools to record FPS, lows and frame pacing before choosing an optimization."
+                )
+                self.optimization_action = "install-mangohud"
+                action_button.setEnabled(True)
+                action_button.setText("Open MangoHud in Gaming Tools")
+            else:
+                title_widget.setText(f"{game.name} · build a performance baseline")
+                detail_widget.setText(
+                    "There is no usable capture for this game yet. The recommended next step is to enable local MangoHud recording, play a representative session, then return for measured recommendations."
+                )
+                self.optimization_action = "capture"
+                action_button.setEnabled(True)
+                action_button.setText("Prepare performance capture")
+            return
+
+        if assessment["kind"] in {"gpu", "vram", "memory"}:
+            title_widget.setText(f"{game.name} · manual tuning recommended")
+            detail_widget.setText(
+                f"{assessment['title']}. {assessment['detail']} "
+                "The Cockpit will not alter internal game graphics settings or close processes automatically."
+            )
+            action_button.setEnabled(False)
+            action_button.setText("Review in-game settings")
+            return
+
         if has_gamemode:
             title_widget.setText(f"{game.name} · GameMode already enabled")
             detail_widget.setText(
-                f"{assessment['title']}. The selected game's launch options already include GameMode; no duplicate wrapper will be added. "
+                f"{assessment['title']}. The game's launch options already include GameMode, so no duplicate wrapper will be added. "
                 f"{assessment['detail']}"
             )
             action_button.setEnabled(False)
             action_button.setText("Already enabled")
-        elif not available:
-            title_widget.setText("GameMode is not installed")
-            detail_widget.setText("Install GameMode from Gaming Tools, then return here to apply the per-game wrapper.")
-            action_button.setEnabled(False)
-            action_button.setText("GameMode unavailable")
-        elif assessment["kind"] in {"gpu", "vram"}:
-            title_widget.setText(f"{game.name} · no automatic GPU tweak")
-            detail_widget.setText(
-                f"{assessment['title']}. {assessment['detail']} "
-                "GameMode targets system scheduling and cannot safely change a game's internal graphics settings."
-            )
-            action_button.setEnabled(False)
-            action_button.setText("No safe automatic action")
-        else:
-            title_widget.setText(f"{game.name} · reversible GameMode recommendation")
-            detail_widget.setText(
-                f"{assessment['title']}. {assessment['detail']} "
-                "The action adds gamemoderun to this game's Steam launch command only, asks before applying, and creates a timestamped Steam backup."
-            )
-            action_button.setEnabled(True)
-            action_button.setText("Apply GameMode to this game")
+            return
 
+        if not shutil.which("gamemoderun"):
+            title_widget.setText(f"{game.name} · GameMode unavailable")
+            detail_widget.setText(
+                f"{assessment['title']}. Install GameMode from Gaming Tools to enable the reversible per-game recommendation."
+            )
+            self.optimization_action = "install-gamemode"
+            action_button.setEnabled(True)
+            action_button.setText("Open GameMode in Gaming Tools")
+            return
+
+        title_widget.setText(f"{game.name} · reversible GameMode recommendation")
+        detail_widget.setText(
+            f"{assessment['title']}. {assessment['detail']} "
+            "The optional action adds gamemoderun to this game's Steam launch command only, asks before applying and creates a timestamped backup."
+        )
+        self.optimization_action = "gamemode"
+        action_button.setEnabled(True)
+        action_button.setText("Apply GameMode to this game")
     def apply_gamemode_recommendation(self):
         if not self.selected_game:
             QMessageBox.information(self, "Select a game", "Choose a game in Game Library first.")
+            return
+
+        action = getattr(self, "optimization_action", None)
+        if action in {"install-mangohud", "install-gamemode"}:
+            self.show_page("tools")
+            requested = "MangoHud" if action == "install-mangohud" else "GameMode"
+            QMessageBox.information(
+                self,
+                f"Install {requested}",
+                f"Open Gaming Tools and install {requested}. Return to Optimization Center when it is available.",
+            )
+            return
+
+        if action == "capture":
+            if not shutil.which("mangohud"):
+                self.show_page("tools")
+                QMessageBox.information(self, "MangoHud unavailable", "Install MangoHud from Gaming Tools, then prepare a capture.")
+                return
+            self.show_page("library")
+            self.record_perf_check.setChecked(True)
+            self.mangohud_check.setChecked(True)
+            self.generate_launch_options()
+            proposed = self.launch_editor.toPlainText()
+            if "MANGOHUD_CONFIGFILE=" not in proposed:
+                return
+            self.library_action_status.setText(
+                "Local MangoHud capture prepared. Review the command and Apply to Steam after fully exiting Steam."
+            )
+            self.refresh_optimizations()
+            QMessageBox.information(
+                self,
+                "Performance capture prepared",
+                f"Local FPS / frametime recording is now configured for {self.selected_game.name}. "
+                "Review the launch options in Game Library and apply them to Steam when it is closed. "
+                "The Cockpit will build recommendations after a representative session is recorded.",
+            )
+            return
+
+        if action != "gamemode":
             return
         if not shutil.which("gamemoderun"):
             QMessageBox.information(self, "GameMode not installed", "Install GameMode from Gaming Tools first.")
