@@ -39,6 +39,39 @@ class MangoHudParserTests(unittest.TestCase):
         result = performance.assess_bottleneck({"samples": 2, "avg_gpu_load": 99})
         self.assertEqual(result["kind"], "inconclusive")
 
+    def test_extended_mangohud_metrics_are_kept(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "extended.csv"
+            with path.open("w", newline="", encoding="utf-8") as handle:
+                writer = csv.writer(handle)
+                writer.writerow(["fps", "frametime", "gpu_load", "cpu_load", "gpu_temp", "cpu_temp", "gpu_power", "vram", "ram", "cpu_mhz", "gpu_core_clock", "gpu_mem_clock"])
+                for index in range(100):
+                    writer.writerow([60 + index, 16.7, 96, 40, 70, 65, 180, 5000, 12000, 4200, 2500, 10000])
+            result = performance.parse_mangohud_csv(path)
+        self.assertAlmostEqual(result["avg_gpu_power_w"], 180)
+        self.assertAlmostEqual(result["avg_cpu_temp"], 65)
+        self.assertAlmostEqual(result["avg_cpu_clock_mhz"], 4200)
+        self.assertAlmostEqual(result["avg_gpu_clock_mhz"], 2500)
+        self.assertAlmostEqual(result["avg_gpu_mem_clock_mhz"], 10000)
+        self.assertAlmostEqual(result["zero_point_one_percent_low"], 60)
+
+    def test_ingests_extended_metrics_into_local_database(self):
+        with tempfile.TemporaryDirectory() as folder:
+            directory = performance.game_log_dir("123", folder)
+            directory.mkdir(parents=True)
+            path = directory / "capture.csv"
+            with path.open("w", newline="", encoding="utf-8") as handle:
+                writer = csv.writer(handle)
+                writer.writerow(["fps", "frametime", "gpu_power", "cpu_temp", "gpu_core_clock"])
+                for _ in range(20):
+                    writer.writerow([120, 8.3, 150, 60, 2400])
+            self.assertEqual(performance.ingest_logs("123", "Example", folder), 1)
+            rows = performance.list_sessions("123", data_dir=folder)
+            self.assertEqual(len(rows), 1)
+            self.assertAlmostEqual(rows[0]["avg_gpu_power_w"], 150)
+            self.assertAlmostEqual(rows[0]["avg_cpu_temp"], 60)
+            self.assertAlmostEqual(rows[0]["avg_gpu_clock_mhz"], 2400)
+
     def test_logging_config_is_per_game_and_never_uploads(self):
         with tempfile.TemporaryDirectory() as folder:
             config = performance.write_mangohud_config("12345", folder)
