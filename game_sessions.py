@@ -47,10 +47,35 @@ def _connect(data_dir: Path | str | None = None) -> sqlite3.Connection:
             avg_gpu_temp REAL,
             max_gpu_temp REAL,
             peak_vram_mb REAL,
-            avg_ram_mb REAL
+            avg_ram_mb REAL,
+            min_fps REAL,
+            max_fps REAL,
+            zero_point_one_percent_low REAL,
+            min_frametime_ms REAL,
+            max_frametime_ms REAL,
+            avg_cpu_temp REAL,
+            max_cpu_temp REAL,
+            avg_gpu_power_w REAL,
+            max_gpu_power_w REAL,
+            avg_cpu_clock_mhz REAL,
+            max_cpu_clock_mhz REAL,
+            avg_gpu_clock_mhz REAL,
+            max_gpu_clock_mhz REAL,
+            avg_gpu_mem_clock_mhz REAL,
+            max_gpu_mem_clock_mhz REAL
         )
         """
     )
+    known = {row[1] for row in db.execute("PRAGMA table_info(play_sessions)").fetchall()}
+    for column in (
+        "min_fps", "max_fps", "zero_point_one_percent_low", "min_frametime_ms",
+        "max_frametime_ms", "avg_cpu_temp", "max_cpu_temp", "avg_gpu_power_w",
+        "max_gpu_power_w", "avg_cpu_clock_mhz", "max_cpu_clock_mhz",
+        "avg_gpu_clock_mhz", "max_gpu_clock_mhz", "avg_gpu_mem_clock_mhz",
+        "max_gpu_mem_clock_mhz",
+    ):
+        if column not in known:
+            db.execute(f"ALTER TABLE play_sessions ADD COLUMN {column} REAL")
     db.execute("CREATE INDEX IF NOT EXISTS idx_play_sessions_started ON play_sessions(started_at DESC)")
     return db
 
@@ -236,7 +261,12 @@ def finish_session(session_id: int, baseline_logs: set[str], data_dir: Path | st
             UPDATE play_sessions SET ended_at=?, last_seen=?, duration_seconds=?,
                 capture_status=?, capture_file=?, avg_fps=?, one_percent_low=?,
                 avg_frametime_ms=?, p99_frametime_ms=?, avg_gpu_load=?, avg_cpu_load=?,
-                avg_gpu_temp=?, max_gpu_temp=?, peak_vram_mb=?, avg_ram_mb=?
+                avg_gpu_temp=?, max_gpu_temp=?, peak_vram_mb=?, avg_ram_mb=?,
+                min_fps=?, max_fps=?, zero_point_one_percent_low=?,
+                min_frametime_ms=?, max_frametime_ms=?, avg_cpu_temp=?, max_cpu_temp=?,
+                avg_gpu_power_w=?, max_gpu_power_w=?, avg_cpu_clock_mhz=?, max_cpu_clock_mhz=?,
+                avg_gpu_clock_mhz=?, max_gpu_clock_mhz=?, avg_gpu_mem_clock_mhz=?,
+                max_gpu_mem_clock_mhz=?
             WHERE id=?
             """,
             (
@@ -245,7 +275,15 @@ def finish_session(session_id: int, baseline_logs: set[str], data_dir: Path | st
                 metrics.get("avg_frametime_ms"), metrics.get("p99_frametime_ms"),
                 metrics.get("avg_gpu_load"), metrics.get("avg_cpu_load"),
                 metrics.get("avg_gpu_temp"), metrics.get("max_gpu_temp"),
-                metrics.get("peak_vram_mb"), metrics.get("avg_ram_mb"), int(session_id),
+                metrics.get("peak_vram_mb"), metrics.get("avg_ram_mb"),
+                metrics.get("min_fps"), metrics.get("max_fps"),
+                metrics.get("zero_point_one_percent_low"), metrics.get("min_frametime_ms"),
+                metrics.get("max_frametime_ms"), metrics.get("avg_cpu_temp"),
+                metrics.get("max_cpu_temp"), metrics.get("avg_gpu_power_w"),
+                metrics.get("max_gpu_power_w"), metrics.get("avg_cpu_clock_mhz"),
+                metrics.get("max_cpu_clock_mhz"), metrics.get("avg_gpu_clock_mhz"),
+                metrics.get("max_gpu_clock_mhz"), metrics.get("avg_gpu_mem_clock_mhz"),
+                metrics.get("max_gpu_mem_clock_mhz"), int(session_id),
             ),
         )
     with _connect(data_dir) as db:
