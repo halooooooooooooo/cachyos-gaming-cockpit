@@ -189,6 +189,35 @@ def parse_mangohud_csv(path: Path | str) -> dict[str, Any] | None:
     }
 
 
+
+def frametime_series(
+    capture_file: Path | str | None,
+    max_points: int = 600,
+) -> list[float]:
+    """Return actual frame-time samples from a MangoHud CSV, evenly downsampled."""
+    if not capture_file:
+        return []
+    source = Path(capture_file).expanduser()
+    values: list[float] = []
+    try:
+        with source.open("r", newline="", encoding="utf-8-sig", errors="replace") as handle:
+            reader = csv.DictReader(handle)
+            if not reader.fieldnames:
+                return []
+            for row in reader:
+                value = _number(row, ("frametime", "frame_time", "frametime_ms"))
+                if value is not None and 0 < value < 10000:
+                    values.append(value)
+    except (OSError, csv.Error, UnicodeError):
+        return []
+    limit = max(2, int(max_points))
+    if len(values) <= limit:
+        return values
+    # Keep the first and last sample while distributing remaining points evenly.
+    stride = (len(values) - 1) / (limit - 1)
+    return [values[round(index * stride)] for index in range(limit)]
+
+
 def _connect(data_dir: Path | str | None = None) -> sqlite3.Connection:
     root = data_root(data_dir)
     root.mkdir(parents=True, exist_ok=True)
