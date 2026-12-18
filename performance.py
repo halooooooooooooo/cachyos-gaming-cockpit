@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-DEFAULT_LOG_INTERVAL_MS = 500
+DEFAULT_LOG_INTERVAL_MS = 100
 
 
 def data_root(data_dir: Path | str | None = None) -> Path:
