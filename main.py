@@ -1,0 +1,1161 @@
+#!/usr/bin/env python3
+"""CachyOS Gaming Cockpit — vibrant local-first gaming control center."""
+from __future__ import annotations
+
+import csv
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from PySide6.QtCore import Qt, QTimer, QSize, QPropertyAnimation, QEasingCurve, QThread, Signal
+from PySide6.QtGui import (
+    QAction, QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen,
+)
+from PySide6.QtWidgets import (
+    QApplication, QAbstractItemView, QCheckBox, QComboBox, QFormLayout,
+    QFrame, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
+    QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox,
+    QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QGraphicsDropShadowEffect, QGraphicsOpacityEffect,
+    QSlider, QSpinBox, QSplitter, QStackedWidget, QSystemTrayIcon,
+    QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget, QFileDialog,
+)
+
+import profiles
+import steam
+import system_tools
+import tool_catalog
+import health_checks
+import json
+
+APP_NAME = "CachyOS Gaming Cockpit"
+APP_VERSION = "0.3.0"
+
+STYLE = r"""
+* { font-family: Inter, "Noto Sans", sans-serif; }
+QMainWindow, QWidget#root { background: #080d18; color: #edf3ff; }
+QWidget { color: #edf3ff; font-size: 13px; }
+QFrame#sidebar { background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #101a2c, stop:1 #0b1220); border-right: 1px solid #1e2b41; }
+QLabel#brand { color: #f5f8ff; font-size: 19px; font-weight: 900; letter-spacing: 1px; }
+QLabel#brandSub { color: #7d91b0; font-size: 10px; font-weight: 800; letter-spacing: 2px; }
+QLabel#pageTitle { font-size: 29px; font-weight: 900; color: #f4f7ff; }
+QLabel#pageSubtitle { color: #91a2bd; font-size: 13px; }
+QLabel#muted { color: #8495b0; }
+QLabel#eyebrow { color: #81e6d0; font-size: 10px; font-weight: 900; letter-spacing: 2px; }
+QLabel#sectionTitle { color: #f2f6ff; font-size: 15px; font-weight: 850; }
+QLabel#heroTitle { color: white; font-size: 27px; font-weight: 900; }
+QLabel#heroSubtitle { color: #d2ddf2; font-size: 13px; }
+QLabel#metricValue { color: #f6f8ff; font-size: 26px; font-weight: 900; }
+QLabel#metricCaption { color: #92a3bf; font-size: 10px; font-weight: 850; letter-spacing: 1.4px; }
+QLabel#metricDetail { color: #7387a5; font-size: 11px; }
+QFrame#card { background: rgba(18, 29, 49, 224); border: 1px solid rgba(125, 157, 202, 72); border-radius: 16px; }
+QFrame#card:hover { border-color: #365273; }
+QFrame#hero { background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #173b54, stop:0.52 #263b67, stop:1 #432e67); border: 1px solid #44648e; border-radius: 21px; }
+QFrame#sidebarCard { background: #13223a; border: 1px solid #263c5b; border-radius: 13px; }
+QFrame#toolCard { background: rgba(17, 28, 47, 224); border: 1px solid rgba(125, 157, 202, 76); border-radius: 15px; }
+QFrame#toolCard[warning="true"] { border-color: #76533f; }
+QFrame#softPanel { background: rgba(14, 23, 39, 218); border: 1px solid rgba(125, 157, 202, 65); border-radius: 13px; }
+QFrame#glassPanel { background: rgba(20, 31, 54, 218); border: 1px solid rgba(160, 185, 230, 90); border-radius: 18px; }
+QLabel#bigNumber { font-size: 31px; font-weight: 950; color: #f4f7ff; }
+QPushButton#chip { background: rgba(38, 55, 83, 180); border: 1px solid rgba(130, 158, 203, 85); border-radius: 14px; padding: 7px 12px; }
+QPushButton { background: #1b2a42; border: 1px solid #304663; border-radius: 10px; padding: 9px 14px; color: #eaf1ff; font-weight: 750; }
+QPushButton:hover { background: #263a59; border-color: #55749d; }
+QPushButton:pressed { background: #142238; }
+QPushButton:disabled { color: #62728a; background: #121c2b; border-color: #202c3d; }
+QPushButton#primary { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #24bba9, stop:1 #477ff4); border: 0; color: #07121d; font-weight: 900; }
+QPushButton#primary:hover { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #43d5c1, stop:1 #6698ff); }
+QPushButton#ghost { background: transparent; border: 1px solid #30425d; }
+QPushButton#nav { text-align: left; background: transparent; border: 0; border-radius: 10px; padding: 12px 14px; color: #96a8c4; font-weight: 750; }
+QPushButton#nav:hover { background: #17263d; color: #f5f8ff; }
+QPushButton#nav[active="true"] { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #1e4f61, stop:1 #25375e); color: #a7f5e8; border-left: 3px solid #4fe2c6; }
+QLineEdit, QPlainTextEdit, QComboBox, QSpinBox { background: #0a1322; border: 1px solid #2a3b55; border-radius: 9px; padding: 9px; color: #edf3ff; selection-background-color: #286d82; }
+QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QSpinBox:focus { border-color: #4bd9c4; }
+QComboBox::drop-down { border: 0; width: 25px; }
+QComboBox QAbstractItemView { background: #132139; border: 1px solid #38506f; selection-background-color: #294e75; }
+QPlainTextEdit { font-family: "JetBrains Mono", monospace; font-size: 11px; }
+QTableWidget, QListWidget { background: #0d1727; border: 1px solid #253750; border-radius: 12px; gridline-color: #1f3048; alternate-background-color: #111d30; outline: 0; }
+QHeaderView::section { background: #17263b; color: #a9bad3; border: 0; padding: 10px; font-weight: 850; }
+QTableWidget::item { padding: 8px; }
+QTableWidget::item:selected, QListWidget::item:selected { background: #24506a; color: white; }
+QListWidget::item { padding: 11px; border-radius: 7px; }
+QProgressBar { background: #091322; border: 1px solid #233550; border-radius: 5px; height: 7px; text-align: center; color: transparent; }
+QProgressBar::chunk { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #2ac6b1, stop:1 #638cff); border-radius: 4px; }
+QCheckBox { spacing: 8px; color: #dce6f6; font-weight: 650; }
+QCheckBox::indicator { width: 17px; height: 17px; }
+QCheckBox::indicator:unchecked { background: #0a1322; border: 1px solid #50637e; border-radius: 5px; }
+QCheckBox::indicator:checked { background: #35cbb7; border: 1px solid #35cbb7; border-radius: 5px; }
+QSlider::groove:horizontal { height: 6px; background: #263850; border-radius: 3px; }
+QSlider::handle:horizontal { background: #4de0c6; width: 18px; margin: -6px 0; border-radius: 9px; border: 2px solid #d5fff7; }
+QScrollArea { border: 0; background: transparent; }
+QToolTip { background: #1a2b42; color: #f4f7ff; border: 1px solid #4a6484; padding: 6px; }
+"""
+
+
+def run_text(args: list[str], timeout: float = 3.0) -> str:
+    try:
+        cp = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+        return cp.stdout.strip()
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+        return ""
+
+
+def human_bytes(value: int) -> str:
+    number = float(max(0, value))
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if number < 1024 or unit == "TB":
+            return f"{number:.1f} {unit}"
+        number /= 1024
+    return f"{number:.1f} TB"
+
+
+class SystemMonitor:
+    def __init__(self):
+        self.last_cpu = None
+        self.cpu_history: list[float] = []
+        self.gpu_history: list[float] = []
+        self.ram_history: list[float] = []
+
+    def _push(self, target: list[float], value: float | None):
+        if value is None:
+            return
+        target.append(max(0.0, min(100.0, float(value))))
+        del target[:-90]
+
+    def cpu_percent(self) -> float | None:
+        try:
+            fields = Path("/proc/stat").read_text().splitlines()[0].split()[1:]
+            values = [int(x) for x in fields]
+            idle = values[3] + (values[4] if len(values) > 4 else 0)
+            total = sum(values)
+            previous = self.last_cpu
+            self.last_cpu = (total, idle)
+            if previous is None:
+                return None
+            dt, di = total - previous[0], idle - previous[1]
+            return max(0.0, min(100.0, (1 - di / dt) * 100)) if dt > 0 else 0.0
+        except (OSError, ValueError, IndexError, ZeroDivisionError):
+            return None
+
+    def memory(self) -> tuple[int, int]:
+        try:
+            data = {}
+            for line in Path("/proc/meminfo").read_text().splitlines():
+                key, raw = line.split(":", 1)
+                data[key] = int(raw.strip().split()[0]) * 1024
+            total = data.get("MemTotal", 0)
+            available = data.get("MemAvailable", 0)
+            return total - available, total
+        except (OSError, ValueError, IndexError):
+            return 0, 0
+
+    def gpu(self) -> dict | None:
+        query = "name,driver_version,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit,clocks.gr"
+        output = run_text(["nvidia-smi", f"--query-gpu={query}", "--format=csv,noheader,nounits"])
+        if not output:
+            return None
+        fields = [x.strip() for x in output.splitlines()[0].split(",")]
+        if len(fields) < 9:
+            return None
+        def num(value):
+            try:
+                return float(value)
+            except (TypeError, ValueError):
+                return None
+        return {
+            "name": fields[0], "driver": fields[1], "util": num(fields[2]),
+            "mem_used": num(fields[3]), "mem_total": num(fields[4]),
+            "temp": num(fields[5]), "power": num(fields[6]),
+            "power_limit": num(fields[7]), "clock": num(fields[8]),
+        }
+
+    def snapshot(self) -> dict:
+        cpu = self.cpu_percent()
+        used, total = self.memory()
+        gpu = self.gpu()
+        self._push(self.cpu_history, cpu)
+        self._push(self.ram_history, (used / total * 100) if total else None)
+        self._push(self.gpu_history, gpu.get("util") if gpu else None)
+        return {"cpu": cpu, "ram_used": used, "ram_total": total, "gpu": gpu}
+
+
+class HealthScanWorker(QThread):
+    completed = Signal(object, object)
+    failed = Signal(str)
+
+    def __init__(self, full_system: bool, parent=None):
+        super().__init__(parent)
+        self.full_system = full_system
+
+    def run(self):
+        try:
+            result = health_checks.scan_integrity(self.full_system)
+            snapshot = health_checks.system_snapshot()
+            self.completed.emit(result, snapshot)
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
+class Sparkline(QWidget):
+    def __init__(self, color: str = "#4edcc5", parent=None):
+        super().__init__(parent)
+        self.values: list[float] = []
+        self.color = QColor(color)
+        self.setMinimumHeight(76)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
+    def set_values(self, values: list[float]):
+        self.values = list(values)
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        rect = self.rect().adjusted(3, 8, -3, -8)
+        if len(self.values) < 2:
+            painter.setPen(QPen(QColor("#3a4b64"), 1, Qt.DashLine))
+            painter.drawLine(rect.left(), rect.center().y(), rect.right(), rect.center().y())
+            painter.setPen(QColor("#70839f"))
+            painter.drawText(rect, Qt.AlignCenter, "Collecting telemetry…")
+            return
+        maxv = max(100.0, max(self.values))
+        points = []
+        for index, value in enumerate(self.values):
+            x = rect.left() + (rect.width() * index / max(1, len(self.values) - 1))
+            y = rect.bottom() - (max(0.0, value) / maxv) * rect.height()
+            points.append((x, y))
+        path = QPainterPath()
+        path.moveTo(*points[0])
+        for x, y in points[1:]:
+            path.lineTo(x, y)
+        fill = QPainterPath(path)
+        fill.lineTo(points[-1][0], rect.bottom())
+        fill.lineTo(points[0][0], rect.bottom())
+        fill.closeSubpath()
+        gradient = QLinearGradient(0, rect.top(), 0, rect.bottom())
+        top = QColor(self.color); top.setAlpha(75)
+        bottom = QColor(self.color); bottom.setAlpha(0)
+        gradient.setColorAt(0, top); gradient.setColorAt(1, bottom)
+        painter.fillPath(fill, gradient)
+        painter.setPen(QPen(self.color, 2.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        painter.drawPath(path)
+        painter.end()
+
+
+class MetricCard(QFrame):
+    def __init__(self, title: str, value: str, subtitle: str, color: str):
+        super().__init__()
+        self.setObjectName("card")
+        self.setMinimumHeight(132)
+        layout = QVBoxLayout(self); layout.setContentsMargins(16, 14, 16, 13); layout.setSpacing(5)
+        top = QHBoxLayout()
+        self.dot = QLabel("●"); self.dot.setStyleSheet(f"color:{color}; font-size:13px")
+        label = QLabel(title.upper()); label.setObjectName("metricCaption")
+        top.addWidget(self.dot); top.addWidget(label); top.addStretch(1)
+        layout.addLayout(top)
+        self.value_label = QLabel(value); self.value_label.setObjectName("metricValue")
+        self.subtitle_label = QLabel(subtitle); self.subtitle_label.setObjectName("metricDetail")
+        self.bar = QProgressBar(); self.bar.setRange(0, 100); self.bar.setValue(0); self.bar.setTextVisible(False)
+        self.bar.setStyleSheet(f"QProgressBar::chunk{{background:{color};border-radius:4px}}")
+        layout.addWidget(self.value_label); layout.addWidget(self.subtitle_label); layout.addStretch(1); layout.addWidget(self.bar)
+
+    def set_metric(self, value: str, subtitle: str, percent: float | None = None):
+        self.value_label.setText(value)
+        self.subtitle_label.setText(subtitle)
+        self.bar.setVisible(percent is not None)
+        if percent is not None:
+            self.bar.setValue(int(max(0, min(100, percent))))
+
+
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle(f"{APP_NAME} · {APP_VERSION}")
+        self.setMinimumSize(1120, 740)
+        self.resize(1480, 940)
+        self.monitor = SystemMonitor()
+        self.games: list[steam.SteamGame] = []
+        self.selected_game: steam.SteamGame | None = None
+        self.scan_errors: list[str] = []
+        self.profile_data = profiles.load_profiles()
+        self.preferences = self._load_preferences()
+        self.health_result = None
+        self.optimization_checks = {}
+        self._loading_game = False
+        self.tool_cards: dict[str, dict] = {}
+        self._build_ui()
+        self._setup_tray()
+        self.refresh_games()
+        self.refresh_stats()
+        self.refresh_tools()
+        self.timer = QTimer(self); self.timer.timeout.connect(self.refresh_stats); self.timer.start(2000)
+        self.tool_timer = QTimer(self); self.tool_timer.timeout.connect(self.refresh_tools); self.tool_timer.start(15000)
+
+    # ---------- shared layout helpers ----------
+    def _scroll_page(self, title: str, subtitle: str):
+        body = QWidget()
+        layout = QVBoxLayout(body); layout.setContentsMargins(28, 24, 30, 30); layout.setSpacing(18)
+        header = QHBoxLayout()
+        labels = QVBoxLayout(); labels.setSpacing(4)
+        eyebrow = QLabel("CACHYOS GAMING COCKPIT  /  LOCAL CONTROL"); eyebrow.setObjectName("eyebrow")
+        title_label = QLabel(title); title_label.setObjectName("pageTitle")
+        sub = QLabel(subtitle); sub.setObjectName("pageSubtitle"); sub.setWordWrap(True)
+        labels.addWidget(eyebrow); labels.addWidget(title_label); labels.addWidget(sub)
+        header.addLayout(labels, 1)
+        layout.addLayout(header)
+        scroll = QScrollArea(); scroll.setWidgetResizable(True); scroll.setWidget(body)
+        return scroll, layout
+
+    def _card(self, parent_layout, margins=(17, 15, 17, 15)):
+        card = QFrame(); card.setObjectName("card")
+        shadow = QGraphicsDropShadowEffect(card); shadow.setBlurRadius(24); shadow.setOffset(0, 7); shadow.setColor(QColor(0, 0, 0, 95)); card.setGraphicsEffect(shadow)
+        layout = QVBoxLayout(card); layout.setContentsMargins(*margins); layout.setSpacing(11)
+        parent_layout.addWidget(card)
+        return card, layout
+
+    def _section_header(self, layout, title: str, detail: str = ""):
+        row = QHBoxLayout()
+        label = QLabel(title); label.setObjectName("sectionTitle"); row.addWidget(label)
+        row.addStretch(1)
+        if detail:
+            text = QLabel(detail); text.setObjectName("muted"); row.addWidget(text)
+        layout.addLayout(row)
+
+    def _build_ui(self):
+        root = QWidget(); root.setObjectName("root"); self.setCentralWidget(root)
+        shell = QHBoxLayout(root); shell.setContentsMargins(0, 0, 0, 0); shell.setSpacing(0)
+        sidebar = QFrame(); sidebar.setObjectName("sidebar"); sidebar.setFixedWidth(242)
+        side = QVBoxLayout(sidebar); side.setContentsMargins(17, 23, 17, 18); side.setSpacing(7)
+        brand = QLabel("◈  CACHYOS"); brand.setObjectName("brand")
+        brand_sub = QLabel("GAMING COCKPIT"); brand_sub.setObjectName("brandSub")
+        side.addWidget(brand); side.addWidget(brand_sub); side.addSpacing(22)
+        self.gpu_badge = QLabel("◉  NVIDIA GPU CHECKING"); self.gpu_badge.setObjectName("muted")
+        self.gpu_badge.setStyleSheet("background:#13243a;border:1px solid #29405e;border-radius:9px;padding:9px;color:#9deede;font-size:10px;font-weight:850")
+        side.addWidget(self.gpu_badge); side.addSpacing(16)
+        self.nav_buttons = {}
+        nav_items = [
+            ("overview", "⌂", "Overview"), ("library", "▣", "Game library"),
+            ("profiles", "◈", "Game profiles"), ("tools", "⌘", "Gaming tools"),
+            ("performance", "⌁", "Performance"), ("health", "✧", "System health"), ("settings", "⚙", "Settings"),
+        ]
+        for key, glyph, label in nav_items:
+            button = QPushButton(f"{glyph}    {label}"); button.setObjectName("nav")
+            button.setProperty("active", key == "overview")
+            button.clicked.connect(lambda checked=False, k=key: self.show_page(k))
+            side.addWidget(button); self.nav_buttons[key] = button
+        side.addStretch(1)
+        self.side_steam = QLabel("●  Steam: checking"); self.side_steam.setObjectName("muted"); side.addWidget(self.side_steam)
+        self.side_session = QLabel(f"{os.environ.get('XDG_CURRENT_DESKTOP','Desktop')} · {os.environ.get('XDG_SESSION_TYPE','session')}")
+        self.side_session.setObjectName("muted"); self.side_session.setWordWrap(True); side.addWidget(self.side_session)
+        v = QLabel(f"VERSION {APP_VERSION}  ·  LOCAL-FIRST"); v.setStyleSheet("color:#5f7494;font-size:9px;font-weight:900;letter-spacing:1px")
+        side.addWidget(v)
+
+        self.pages = QStackedWidget()
+        self.page_map = {
+            "overview": self._make_overview(), "library": self._make_library(),
+            "profiles": self._make_profiles(), "tools": self._make_tools(),
+            "performance": self._make_performance(), "health": self._make_health(), "settings": self._make_settings(),
+        }
+        for page in self.page_map.values(): self.pages.addWidget(page)
+        shell.addWidget(sidebar); shell.addWidget(self.pages, 1)
+        self.show_page("overview")
+        self.apply_theme(self.preferences.get("theme", "Midnight Glass"))
+
+    # ---------- preferences / themes ----------
+    def _load_preferences(self):
+        path = profiles.CONFIG_DIR / "preferences.json"
+        try: return json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError): return {"theme": "Midnight Glass"}
+
+    def save_preferences(self):
+        profiles.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        (profiles.CONFIG_DIR / "preferences.json").write_text(json.dumps(self.preferences, indent=2), encoding="utf-8")
+
+    def apply_theme(self, name: str):
+        themes = {
+            "Midnight Glass": ("#080d18", "#111c2e", "#4de0c6", "#477ff4", "#ba96ff"),
+            "Aurora": ("#07131a", "#102a32", "#53e6bd", "#3e9fff", "#9a8cff"),
+            "Violet Haze": ("#100b1c", "#211833", "#c3a0ff", "#718cff", "#e39aff"),
+            "Ember": ("#160d0b", "#2a1918", "#ffb36b", "#e87979", "#c69aff"),
+            "Arctic": ("#08121b", "#142638", "#79e7f2", "#6ba8ff", "#b4a5ff"),
+        }
+        bg, panel, accent, blue, purple = themes.get(name, themes["Midnight Glass"])
+        style = STYLE.replace("#080d18", bg).replace("#111c2e", panel).replace("#4de0c6", accent).replace("#35cbb7", accent).replace("#24bba9", accent).replace("#477ff4", blue).replace("#ba96ff", purple)
+        self.setStyleSheet(style)
+        self.preferences["theme"] = name
+        self.save_preferences()
+        if hasattr(self, "theme_status"): self.theme_status.setText(f"{name} theme active · frosted translucent panels")
+
+    # ---------- Overview ----------
+    def _make_overview(self):
+        page, layout = self._scroll_page("Your rig, at a glance.", "Live hardware health, game-library status and the tools that power your Linux gaming setup.")
+        hero = QFrame(); hero.setObjectName("hero"); hero_layout = QHBoxLayout(hero); hero_layout.setContentsMargins(24, 22, 24, 22)
+        left = QVBoxLayout(); left.setSpacing(8)
+        eyebrow = QLabel("SYSTEM STATUS  /  READY WHEN YOU ARE"); eyebrow.setObjectName("eyebrow"); eyebrow.setStyleSheet("color:#9effe9")
+        self.hero_title = QLabel("Your gaming rig is ready."); self.hero_title.setObjectName("heroTitle")
+        self.hero_sub = QLabel("Detecting GPU and Steam status…"); self.hero_sub.setObjectName("heroSubtitle"); self.hero_sub.setWordWrap(True)
+        left.addWidget(eyebrow); left.addWidget(self.hero_title); left.addWidget(self.hero_sub)
+        actionrow = QHBoxLayout()
+        refresh = QPushButton("↻  Refresh system"); refresh.setObjectName("primary"); refresh.clicked.connect(self.refresh_all)
+        open_tools = QPushButton("Gaming tools  →"); open_tools.setObjectName("ghost"); open_tools.clicked.connect(lambda: self.show_page("tools"))
+        actionrow.addWidget(refresh); actionrow.addWidget(open_tools); actionrow.addStretch(1); left.addLayout(actionrow)
+        hero_layout.addLayout(left, 1)
+        right = QFrame(); right.setObjectName("sidebarCard"); right.setMinimumWidth(210)
+        right_l = QVBoxLayout(right); right_l.setContentsMargins(17, 14, 17, 14)
+        cap = QLabel("GRAPHICS DEVICE"); cap.setObjectName("metricCaption")
+        self.hero_gpu = QLabel("Detecting…"); self.hero_gpu.setWordWrap(True); self.hero_gpu.setStyleSheet("font-size:16px;font-weight:900;color:white")
+        self.hero_driver = QLabel("NVIDIA driver —"); self.hero_driver.setObjectName("muted")
+        self.hero_resolution = QLabel("Wayland session"); self.hero_resolution.setStyleSheet("color:#8fe5d4;font-weight:750")
+        right_l.addWidget(cap); right_l.addWidget(self.hero_gpu); right_l.addWidget(self.hero_driver); right_l.addStretch(1); right_l.addWidget(self.hero_resolution)
+        hero_layout.addWidget(right)
+        layout.addWidget(hero)
+
+        grid = QGridLayout(); grid.setSpacing(12)
+        self.cpu_card = MetricCard("CPU utilization", "—", "Overall processor load", "#53d8c5")
+        self.gpu_card = MetricCard("GPU utilization", "—", "Graphics processor load", "#7d9cff")
+        self.vram_card = MetricCard("VRAM in use", "—", "Dedicated graphics memory", "#ba96ff")
+        self.ram_card = MetricCard("System memory", "—", "Used physical RAM", "#eebf71")
+        self.temp_card = MetricCard("GPU temperature", "—", "GPU core temperature", "#ff9d74")
+        self.power_card = MetricCard("GPU power", "—", "Board power draw", "#c29cff")
+        for i, card in enumerate([self.cpu_card, self.gpu_card, self.vram_card, self.ram_card, self.temp_card, self.power_card]):
+            grid.addWidget(card, i // 3, i % 3)
+        layout.addLayout(grid)
+
+        split = QHBoxLayout(); split.setSpacing(13)
+        trend_card = QFrame(); trend_card.setObjectName("card"); tl = QVBoxLayout(trend_card); tl.setContentsMargins(17, 16, 17, 15)
+        self._section_header(tl, "Live performance pulse", "2-second sampling")
+        cpurow = QHBoxLayout(); cpurow.addWidget(QLabel("CPU")); self.cpu_trend_value = QLabel("—"); self.cpu_trend_value.setStyleSheet("color:#6de2cf;font-weight:900"); cpurow.addStretch(1); cpurow.addWidget(self.cpu_trend_value); tl.addLayout(cpurow)
+        self.cpu_spark = Sparkline("#50d8c2"); tl.addWidget(self.cpu_spark)
+        gpurow = QHBoxLayout(); gpurow.addWidget(QLabel("GPU")); self.gpu_trend_value = QLabel("—"); self.gpu_trend_value.setStyleSheet("color:#91aaff;font-weight:900"); gpurow.addStretch(1); gpurow.addWidget(self.gpu_trend_value); tl.addLayout(gpurow)
+        self.gpu_spark = Sparkline("#819cff"); tl.addWidget(self.gpu_spark)
+        split.addWidget(trend_card, 3)
+
+        stack_card = QFrame(); stack_card.setObjectName("card"); sl = QVBoxLayout(stack_card); sl.setContentsMargins(17, 16, 17, 15)
+        self._section_header(sl, "Gaming stack health", "Detected locally")
+        self.stack_labels = {}
+        for key, title in [("nvidia", "NVIDIA driver"), ("steam", "Steam"), ("mangohud", "MangoHud"), ("gamemode", "GameMode"), ("gamescope", "Gamescope"), ("protontricks", "Protontricks")]:
+            line = QHBoxLayout(); label = QLabel(title); status = QLabel("Checking")
+            status.setStyleSheet("color:#8da1bd;font-weight:800;font-size:11px")
+            line.addWidget(label); line.addStretch(1); line.addWidget(status); sl.addLayout(line); self.stack_labels[key] = status
+        sl.addStretch(1)
+        view_tools = QPushButton("Manage tools  →"); view_tools.clicked.connect(lambda: self.show_page("tools")); sl.addWidget(view_tools)
+        split.addWidget(stack_card, 2); layout.addLayout(split)
+
+        recent_card = QFrame(); recent_card.setObjectName("card"); rl = QVBoxLayout(recent_card); rl.setContentsMargins(17, 15, 17, 15)
+        self._section_header(rl, "Installed Steam games", "Double-click a title to edit its profile")
+        self.recent_list = QListWidget(); self.recent_list.setMaximumHeight(190); self.recent_list.itemDoubleClicked.connect(self.open_game_from_recent); rl.addWidget(self.recent_list)
+        layout.addWidget(recent_card)
+        return page
+
+    # ---------- Game library ----------
+    def _make_library(self):
+        page, layout = self._scroll_page("Game library", "Your installed games, compatibility setup and per-title tuning — all in one place.")
+        hero = QFrame(); hero.setObjectName("hero"); hl = QHBoxLayout(hero); hl.setContentsMargins(22, 18, 22, 18)
+        left = QVBoxLayout(); eyebrow = QLabel("YOUR STEAM COLLECTION  /  GAME CONTROL"); eyebrow.setObjectName("eyebrow")
+        self.library_headline = QLabel("Your library, organized."); self.library_headline.setObjectName("heroTitle")
+        self.library_subtitle = QLabel("Scanning Steam libraries…"); self.library_subtitle.setObjectName("heroSubtitle")
+        left.addWidget(eyebrow); left.addWidget(self.library_headline); left.addWidget(self.library_subtitle); hl.addLayout(left, 1)
+        scan = QPushButton("↻  Scan libraries"); scan.setObjectName("primary"); scan.clicked.connect(self.refresh_games); hl.addWidget(scan)
+        layout.addWidget(hero)
+        stats = QGridLayout(); stats.setSpacing(10)
+        self.library_total = MetricCard("Installed games", "—", "Across detected Steam libraries", "#56d6c2")
+        self.library_profiles = MetricCard("Saved profiles", "0", "Per-game Cockpit profiles", "#b99aff")
+        self.library_proton = MetricCard("Custom Proton", "0", "Detected compatibility tools", "#83a8ff")
+        self.library_roots = MetricCard("Steam libraries", "0", "Detected library locations", "#f4c56b")
+        for i, card in enumerate([self.library_total, self.library_profiles, self.library_proton, self.library_roots]): stats.addWidget(card, 0, i)
+        layout.addLayout(stats)
+        toolbar = QHBoxLayout()
+        self.game_search = QLineEdit(); self.game_search.setPlaceholderText("⌕   Search by game title or AppID…"); self.game_search.textChanged.connect(self.filter_games)
+        self.game_filter = QComboBox(); self.game_filter.addItems(["All games", "Favorites", "With saved profile", "Custom Proton", "AION 2"]); self.game_filter.currentTextChanged.connect(self.filter_games)
+        self.game_sort = QComboBox(); self.game_sort.addItems(["A–Z", "Recently installed"]); self.game_sort.currentTextChanged.connect(self.filter_games)
+        toolbar.addWidget(self.game_search, 1); toolbar.addWidget(self.game_filter); toolbar.addWidget(self.game_sort); layout.addLayout(toolbar)
+        split = QSplitter(Qt.Horizontal)
+        self.game_table = QTableWidget(0, 4); self.game_table.setHorizontalHeaderLabels(["GAME", "APPID", "LIBRARY", "PROFILE"])
+        self.game_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        for col in (1, 2, 3): self.game_table.horizontalHeader().setSectionResizeMode(col, QHeaderView.ResizeToContents)
+        self.game_table.setSelectionBehavior(QAbstractItemView.SelectRows); self.game_table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.game_table.setEditTriggers(QAbstractItemView.NoEditTriggers); self.game_table.itemSelectionChanged.connect(self.select_game_from_table)
+        self.game_table.setAlternatingRowColors(True); self.game_table.setSortingEnabled(False); self.game_table.verticalHeader().setVisible(False); self.game_table.verticalHeader().setDefaultSectionSize(43); split.addWidget(self.game_table)
+        details = QWidget(); dl = QVBoxLayout(details); dl.setContentsMargins(14, 4, 4, 4); dl.setSpacing(10)
+        detail_card = QFrame(); detail_card.setObjectName("glassPanel"); dcl = QVBoxLayout(detail_card); dcl.setContentsMargins(17, 16, 17, 16)
+        self.game_name = QLabel("Select a game"); self.game_name.setObjectName("sectionTitle"); self.game_name.setStyleSheet("font-size:20px;font-weight:950")
+        self.game_meta = QLabel("Choose a title to inspect its install path, launch settings and compatibility tool."); self.game_meta.setObjectName("muted"); self.game_meta.setWordWrap(True)
+        dcl.addWidget(QLabel("SELECTED GAME  /  PROFILE EDITOR")); dcl.addWidget(self.game_name); dcl.addWidget(self.game_meta)
+        quick_actions = QHBoxLayout()
+        self.launch_game_btn = QPushButton("▶  Launch in Steam"); self.launch_game_btn.setObjectName("primary"); self.launch_game_btn.clicked.connect(self.launch_selected_game)
+        self.open_game_folder_btn = QPushButton("Open folder"); self.open_game_folder_btn.clicked.connect(self.open_selected_game_folder)
+        self.favorite_btn = QPushButton("☆ Favorite"); self.favorite_btn.clicked.connect(self.toggle_favorite)
+        self.aion2_preset_btn = QPushButton("Load AION 2 tuned setup"); self.aion2_preset_btn.setObjectName("ghost"); self.aion2_preset_btn.clicked.connect(self.load_aion2_profile); self.aion2_preset_btn.setVisible(False)
+        for w in (self.launch_game_btn, self.open_game_folder_btn, self.favorite_btn, self.aion2_preset_btn): quick_actions.addWidget(w)
+        dcl.addLayout(quick_actions); dl.addWidget(detail_card)
+        self.launch_editor = QPlainTextEdit(); self.launch_editor.setPlaceholderText("Example: mangohud gamemoderun %command%"); self.launch_editor.setMinimumHeight(105); dl.addWidget(QLabel("STEAM LAUNCH OPTIONS")); dl.addWidget(self.launch_editor)
+        controls = QGridLayout()
+        self.sharpen_check = QCheckBox("NVIDIA sharpening"); self.sharpen_check.setChecked(True)
+        self.sharpen_value = QSpinBox(); self.sharpen_value.setRange(0, 100); self.sharpen_value.setValue(40); self.sharpen_value.setSuffix("%")
+        self.mangohud_check = QCheckBox("MangoHud"); self.gamemode_check = QCheckBox("GameMode")
+        self.ngx_check = QCheckBox("NGX updater"); self.ngx_check.setChecked(True)
+        controls.addWidget(self.sharpen_check, 0, 0); controls.addWidget(self.sharpen_value, 0, 1); controls.addWidget(self.mangohud_check, 1, 0); controls.addWidget(self.gamemode_check, 1, 1); controls.addWidget(self.ngx_check, 2, 0); dl.addLayout(controls)
+        form = QFormLayout(); self.preset_combo = QComboBox()
+        for label, value in [("K · Quality / Balanced", "render_preset_k"), ("Latest recommended", "render_preset_latest"), ("M · experimental", "render_preset_m"), ("L · experimental", "render_preset_l"), ("No preset override", "")]: self.preset_combo.addItem(label, value)
+        self.proton_combo = QComboBox(); self.proton_combo.addItem("Steam default")
+        form.addRow("DLSS render preset", self.preset_combo); form.addRow("Compatibility tool", self.proton_combo); dl.addLayout(form)
+        buttons = QGridLayout()
+        self.generate_btn = QPushButton("Generate options"); self.generate_btn.clicked.connect(self.generate_launch_options)
+        self.copy_btn = QPushButton("Copy options"); self.copy_btn.clicked.connect(self.copy_launch_options)
+        self.save_profile_btn = QPushButton("Save local profile"); self.save_profile_btn.clicked.connect(self.save_game_profile)
+        self.apply_btn = QPushButton("Apply to Steam"); self.apply_btn.setObjectName("primary"); self.apply_btn.clicked.connect(self.apply_to_steam)
+        buttons.addWidget(self.generate_btn, 0, 0); buttons.addWidget(self.copy_btn, 0, 1); buttons.addWidget(self.save_profile_btn, 1, 0); buttons.addWidget(self.apply_btn, 1, 1); dl.addLayout(buttons)
+        note = QLabel("Steam must be fully closed before applying. A timestamped backup is created before writing."); note.setObjectName("muted"); note.setWordWrap(True); dl.addWidget(note)
+        dl.addStretch(1); split.addWidget(details); split.setSizes([480, 700]); layout.addWidget(split, 1)
+        self._set_game_detail_enabled(False)
+        return page
+
+    # ---------- Profiles ----------
+    def _make_profiles(self):
+        page, layout = self._scroll_page("Game profiles", "Keep known-good settings as reusable local presets. Nothing is written to Steam until you apply it.")
+        banner = QFrame(); banner.setObjectName("softPanel"); bl = QHBoxLayout(banner); bl.setContentsMargins(16, 14, 16, 14)
+        label = QLabel("PROFILE WORKFLOW\nSelect a game → tune settings → save a reusable preset → apply it when Steam is closed."); label.setWordWrap(True); bl.addWidget(label, 1)
+        layout.addWidget(banner)
+        row = QHBoxLayout(); self.profile_name = QLineEdit(); self.profile_name.setPlaceholderText("Name this profile…")
+        save = QPushButton("Save from selected game"); save.setObjectName("primary"); save.clicked.connect(self.save_template_profile)
+        row.addWidget(self.profile_name, 1); row.addWidget(save); layout.addLayout(row)
+        split = QSplitter(Qt.Horizontal)
+        self.profile_list = QListWidget(); self.profile_list.currentItemChanged.connect(self.describe_template); split.addWidget(self.profile_list)
+        right = QWidget(); r = QVBoxLayout(right); self.profile_desc = QLabel("Choose a profile to inspect it."); self.profile_desc.setWordWrap(True); self.profile_desc.setObjectName("muted"); r.addWidget(self.profile_desc)
+        load = QPushButton("Load into selected game"); load.clicked.connect(self.load_selected_template_into_game)
+        copy = QPushButton("Copy launch options"); copy.clicked.connect(self.copy_selected_template)
+        delete = QPushButton("Delete profile"); delete.clicked.connect(self.delete_selected_template)
+        r.addWidget(load); r.addWidget(copy); r.addWidget(delete); r.addStretch(1); split.addWidget(right); split.setSizes([400, 650]); layout.addWidget(split, 1)
+        self.refresh_profiles(); return page
+
+    # ---------- Gaming tools ----------
+    def _make_tools(self):
+        page, layout = self._scroll_page("Gaming tools", "Find what is installed, install missing utilities, and launch tools from one place.")
+        hero = QFrame(); hero.setObjectName("hero"); hl = QHBoxLayout(hero); hl.setContentsMargins(20, 16, 20, 16)
+        txt = QVBoxLayout(); eye = QLabel("YOUR LINUX GAMING STACK"); eye.setObjectName("eyebrow"); title = QLabel("Build your perfect setup."); title.setObjectName("heroTitle")
+        desc = QLabel("Install actions open a visible terminal so you can review and approve every package operation."); desc.setObjectName("heroSubtitle"); desc.setWordWrap(True)
+        txt.addWidget(eye); txt.addWidget(title); txt.addWidget(desc); hl.addLayout(txt, 1)
+        refresh = QPushButton("↻  Rescan tools"); refresh.setObjectName("primary"); refresh.clicked.connect(self.refresh_tools); hl.addWidget(refresh); layout.addWidget(hero)
+        filter_row = QHBoxLayout(); self.tool_search = QLineEdit(); self.tool_search.setPlaceholderText("Search tools…"); self.tool_search.textChanged.connect(self.filter_tool_cards)
+        self.tool_category = QComboBox(); self.tool_category.addItems(tool_catalog.CATEGORIES); self.tool_category.currentTextChanged.connect(self.filter_tool_cards)
+        filter_row.addWidget(self.tool_search, 1); filter_row.addWidget(self.tool_category); layout.addLayout(filter_row)
+        summary = QHBoxLayout()
+        self.tools_count = QLabel("Checking tools…"); self.tools_count.setObjectName("sectionTitle")
+        self.tools_source = QLabel("Sources: pacman repositories · Shelly AUR"); self.tools_source.setObjectName("muted")
+        summary.addWidget(self.tools_count); summary.addStretch(1); summary.addWidget(self.tools_source); layout.addLayout(summary)
+        self.tools_grid_host = QWidget(); self.tools_grid = QGridLayout(self.tools_grid_host); self.tools_grid.setContentsMargins(0, 0, 0, 0); self.tools_grid.setSpacing(13)
+        for tool in system_tools.curated_tools():
+            card, labels = self._make_tool_card(tool)
+            self.tool_cards[tool["id"]] = {"widget": card, **labels, "tool": tool}
+        for index, entry in enumerate(self.tool_cards.values()):
+            self.tools_grid.addWidget(entry["widget"], index // 2, index % 2)
+        layout.addWidget(self.tools_grid_host)
+        foot = QLabel("Safety: the Cockpit never runs package installs invisibly. Repository installs use sudo pacman; AUR installs use Shelly. Review build prompts, especially for AUR packages. vkBasalt is marked with a compatibility warning because it previously crashed AION 2 on this system.")
+        foot.setObjectName("muted"); foot.setWordWrap(True); layout.addWidget(foot)
+        return page
+
+    def _make_tool_card(self, tool: dict):
+        card = QFrame(); card.setObjectName("toolCard"); card.setProperty("warning", bool(tool.get("warning")))
+        cl = QVBoxLayout(card); cl.setContentsMargins(16, 14, 16, 14); cl.setSpacing(9)
+        head = QHBoxLayout(); icon = QLabel(self._tool_glyph(tool["category"])); icon.setFixedSize(38, 38); icon.setAlignment(Qt.AlignCenter)
+        icon.setStyleSheet(f"background:{tool['accent']}22;border:1px solid {tool['accent']}77;border-radius:12px;color:{tool['accent']};font-size:18px;font-weight:900")
+        name_box = QVBoxLayout(); name = QLabel(tool["name"]); name.setStyleSheet("font-size:14px;font-weight:900;color:#f4f7ff")
+        tag = QLabel(f"{tool['tag']}  ·  {tool['kind'].upper()}"); tag.setStyleSheet(f"color:{tool['accent']};font-size:9px;font-weight:900;letter-spacing:1px")
+        name_box.addWidget(name); name_box.addWidget(tag); head.addWidget(icon); head.addLayout(name_box, 1)
+        status = QLabel("Checking…"); status.setAlignment(Qt.AlignRight | Qt.AlignVCenter); status.setStyleSheet("color:#8295b2;font-size:10px;font-weight:900")
+        head.addWidget(status); cl.addLayout(head)
+        summary = QLabel(tool["summary"]); summary.setWordWrap(True); summary.setStyleSheet("color:#d0dbec;font-weight:650")
+        detail = QLabel(tool["detail"]); detail.setWordWrap(True); detail.setStyleSheet("color:#8295b2;font-size:11px")
+        cl.addWidget(summary); cl.addWidget(detail)
+        if tool.get("warning"):
+            warning = QLabel("⚠  CAUTION  ·  NOT RECOMMENDED FOR AION 2"); warning.setStyleSheet("color:#ffbd8b;background:#3b2822;border-radius:7px;padding:7px;font-size:9px;font-weight:900")
+            cl.addWidget(warning)
+        actions = QHBoxLayout(); actions.addStretch(1)
+        optional = QPushButton("Add 32-bit support")
+        optional.setObjectName("ghost")
+        optional.clicked.connect(lambda checked=False, key=tool["id"]: self.install_optional_tool_support(key))
+        optional.setVisible(bool(tool.get("optional_packages")))
+        action = QPushButton("Checking…"); action.setObjectName("primary"); action.clicked.connect(lambda checked=False, key=tool["id"]: self.tool_action(key))
+        actions.addWidget(optional); actions.addWidget(action); cl.addLayout(actions)
+        return card, {"status": status, "action": action, "optional": optional, "name": name, "summary": summary}
+
+    @staticmethod
+    def _tool_glyph(category: str) -> str:
+        return {"Performance": "↗", "Monitoring": "◉", "Compatibility": "⇄", "Launchers": "▣", "Capture": "●", "Advanced": "⚡", "System": "⌘"}.get(category, "◈")
+
+    def _make_performance(self):
+        page, layout = self._scroll_page("Performance lab", "Watch real sensor data and inspect your system before and after a game session.")
+        grid = QGridLayout(); grid.setSpacing(12)
+        self.perf_cpu = MetricCard("CPU utilization", "—", "Overall load", "#55d9c5")
+        self.perf_gpu = MetricCard("GPU utilization", "—", "NVIDIA telemetry", "#829cff")
+        self.perf_temp = MetricCard("GPU temperature", "—", "GPU core temperature", "#ffa36f")
+        self.perf_power = MetricCard("GPU power", "—", "Board power draw", "#c09cff")
+        for i, c in enumerate([self.perf_cpu, self.perf_gpu, self.perf_temp, self.perf_power]): grid.addWidget(c, 0, i)
+        layout.addLayout(grid)
+        charts = QHBoxLayout(); charts.setSpacing(13)
+        cpu_box = QFrame(); cpu_box.setObjectName("card"); cl = QVBoxLayout(cpu_box); cl.setContentsMargins(18, 16, 18, 16)
+        self._section_header(cl, "CPU load", "Recent samples")
+        self.cpu_spark_perf = Sparkline("#55d9c5"); cl.addWidget(self.cpu_spark_perf); charts.addWidget(cpu_box)
+        gpu_box = QFrame(); gpu_box.setObjectName("card"); gl = QVBoxLayout(gpu_box); gl.setContentsMargins(18, 16, 18, 16)
+        self._section_header(gl, "GPU load", "Recent samples")
+        self.gpu_spark_perf = Sparkline("#829cff"); gl.addWidget(self.gpu_spark_perf); charts.addWidget(gpu_box)
+        layout.addLayout(charts)
+        diag = QFrame(); diag.setObjectName("card"); dl = QVBoxLayout(diag); dl.setContentsMargins(18, 16, 18, 16)
+        self._section_header(dl, "Hardware diagnostics", "Read-only system checks")
+        self.diag_text = QPlainTextEdit(); self.diag_text.setReadOnly(True); self.diag_text.setMinimumHeight(180); dl.addWidget(self.diag_text)
+        actions = QHBoxLayout()
+        export = QPushButton("Export telemetry CSV"); export.clicked.connect(self.export_telemetry)
+        button = QPushButton("Refresh diagnostics"); button.clicked.connect(self.refresh_diagnostics)
+        actions.addWidget(export); actions.addStretch(1); actions.addWidget(button); dl.addLayout(actions)
+        layout.addWidget(diag); self.refresh_diagnostics(); return page
+
+    def _make_health(self):
+        page, layout = self._scroll_page("System health & tuning", "Careful checks for package integrity and practical gaming optimizations. Nothing is repaired or changed without your approval.")
+        hero = QFrame(); hero.setObjectName("hero"); hl = QHBoxLayout(hero); hl.setContentsMargins(22, 18, 22, 18)
+        copy = QVBoxLayout(); eyebrow = QLabel("DIAGNOSTICS  /  SAFE BY DEFAULT"); eyebrow.setObjectName("eyebrow")
+        title = QLabel("Check the stack. Tune with intent."); title.setObjectName("heroTitle")
+        desc = QLabel("Read-only scans first. Review every suggested repair or optimization before applying it."); desc.setObjectName("heroSubtitle"); desc.setWordWrap(True)
+        copy.addWidget(eyebrow); copy.addWidget(title); copy.addWidget(desc); hl.addLayout(copy, 1)
+        self.health_scan_btn = QPushButton("Run full scan"); self.health_scan_btn.setObjectName("primary"); self.health_scan_btn.clicked.connect(self.run_health_scan); hl.addWidget(self.health_scan_btn); layout.addWidget(hero)
+        cards = QGridLayout(); cards.setSpacing(12)
+        self.integrity_status = MetricCard("Package integrity", "Not scanned", "Gaming package file checks", "#8b9cff")
+        self.journal_status = MetricCard("Boot errors", "Not scanned", "Recent system journal", "#f1b36f")
+        self.storage_status = MetricCard("Root storage", "Not scanned", "Filesystem capacity", "#62d9bd")
+        for i, c in enumerate([self.integrity_status, self.journal_status, self.storage_status]): cards.addWidget(c, 0, i)
+        layout.addLayout(cards)
+        integrity, il = self._card(layout); self._section_header(il, "Integrity scan results", "pacman -Qk · read-only package manifest verification")
+        self.full_system_check = QCheckBox("Scan all installed packages (slower; may take several minutes)"); self.full_system_check.setChecked(False); il.addWidget(self.full_system_check)
+        self.integrity_text = QPlainTextEdit(); self.integrity_text.setReadOnly(True); self.integrity_text.setMinimumHeight(130); self.integrity_text.setPlaceholderText("Run the scan to check installed package manifests for missing files."); il.addWidget(self.integrity_text)
+        self.repair_box = QFrame(); self.repair_box.setObjectName("softPanel"); rbl = QVBoxLayout(self.repair_box); rbl.setContentsMargins(12, 10, 12, 10)
+        rbl.addWidget(QLabel("REINSTALL SELECTED AFFECTED PACKAGES")); self.repair_checks_host = QWidget(); self.repair_checks = QVBoxLayout(self.repair_checks_host); rbl.addWidget(self.repair_checks_host)
+        self.repair_btn = QPushButton("Reinstall selected packages…"); self.repair_btn.setObjectName("primary"); self.repair_btn.clicked.connect(self.repair_selected_packages); self.repair_btn.setEnabled(False); rbl.addWidget(self.repair_btn); il.addWidget(self.repair_box)
+        layout.addWidget(integrity)
+        system, sl = self._card(layout); self._section_header(sl, "System diagnostics", "Read-only journal, package database and disk capacity checks")
+        self.system_scan_text = QPlainTextEdit(); self.system_scan_text.setReadOnly(True); self.system_scan_text.setMinimumHeight(140); sl.addWidget(self.system_scan_text); layout.addWidget(system)
+        tune, tl = self._card(layout); self._section_header(tl, "Optimization recommendations", "Select individual actions · review before applying")
+        self.optimization_host = QWidget(); self.optimization_layout = QVBoxLayout(self.optimization_host); tl.addWidget(self.optimization_host)
+        self.optimization_refresh = QPushButton("Refresh recommendations"); self.optimization_refresh.clicked.connect(self.refresh_optimizations); tl.addWidget(self.optimization_refresh)
+        disclaimer = QLabel("Important: package verification can report missing files but is not a full filesystem check. Do not run fsck on mounted root partitions. A true filesystem repair must be performed offline from recovery/live media."); disclaimer.setWordWrap(True); disclaimer.setObjectName("muted"); tl.addWidget(disclaimer); layout.addWidget(tune)
+        self.refresh_optimizations()
+        return page
+
+    def _make_settings(self):
+        page, layout = self._scroll_page("Settings & safety", "Local preferences, locations and the actions the Cockpit is allowed to take.")
+        identity = QFrame(); identity.setObjectName("card"); il = QVBoxLayout(identity); il.setContentsMargins(18, 16, 18, 16)
+        self._section_header(il, "Appearance · frosted glass themes")
+        theme_row = QHBoxLayout(); theme_label = QLabel("Cockpit theme"); self.theme_combo = QComboBox(); self.theme_combo.addItems(["Midnight Glass", "Aurora", "Violet Haze", "Ember", "Arctic"]); self.theme_combo.setCurrentText(self.preferences.get("theme", "Midnight Glass")); self.theme_combo.currentTextChanged.connect(self.apply_theme); theme_row.addWidget(theme_label); theme_row.addWidget(self.theme_combo); theme_row.addStretch(1); il.addLayout(theme_row)
+        self.theme_status = QLabel("Theme preferences are stored locally."); self.theme_status.setObjectName("muted"); il.addWidget(self.theme_status)
+        self._section_header(il, "System environment")
+        self.settings_labels = []
+        for caption, value in [
+            ("Desktop", os.environ.get("XDG_CURRENT_DESKTOP", "Unknown")),
+            ("Session", os.environ.get("XDG_SESSION_TYPE", "Unknown")),
+            ("Steam roots", "\n".join(str(p) for p in steam.steam_roots()) or "Not detected"),
+            ("Profile storage", str(profiles.PROFILE_FILE)),
+            ("Application install", str(Path.home() / ".local/share/cachyos-gaming-cockpit")),
+        ]:
+            row = QHBoxLayout(); label = QLabel(caption); label.setStyleSheet("font-weight:850;color:#a9bbd4"); val = QLabel(value); val.setObjectName("muted"); val.setWordWrap(True)
+            row.addWidget(label, 1); row.addWidget(val, 3); il.addLayout(row); self.settings_labels.append(val)
+        layout.addWidget(identity)
+        safety = QFrame(); safety.setObjectName("card"); sl = QVBoxLayout(safety); sl.setContentsMargins(18, 16, 18, 16)
+        self._section_header(sl, "Safety model")
+        notes = [
+            "Game discovery and telemetry are read-only.",
+            "Package installation opens a visible terminal; you approve pacman or Shelly prompts yourself.",
+            "Steam launch-option and Proton changes require Steam to be fully closed and create timestamped backups.",
+            "The Cockpit does not edit game binaries, anti-cheat files, Proton DLLs, kernel modules or NVIDIA driver settings.",
+            "AUR packages are community-maintained. Review their PKGBUILDs and build prompts before approving.",
+        ]
+        for note in notes:
+            l = QLabel("•  " + note); l.setWordWrap(True); l.setObjectName("muted"); sl.addWidget(l)
+        layout.addWidget(safety)
+        return page
+
+    # ---------- system health / repair / optimization ----------
+    def run_health_scan(self):
+        if getattr(self, "health_worker", None) and self.health_worker.isRunning():
+            return
+        self.health_scan_btn.setEnabled(False); self.health_scan_btn.setText("Scanning in background…")
+        self.integrity_text.setPlainText("Scanning package manifests and collecting system diagnostics…\nThe Cockpit remains responsive while this runs.")
+        self.health_worker = HealthScanWorker(self.full_system_check.isChecked(), self)
+        self.health_worker.completed.connect(self._health_scan_finished)
+        self.health_worker.failed.connect(self._health_scan_failed)
+        self.health_worker.start()
+
+    def _health_scan_finished(self, result: dict, snapshot: dict):
+        self.health_result = result
+        self.integrity_status.set_metric("HEALTHY" if result.get("ok") else "REVIEW", result.get("summary", "Scan incomplete"))
+        self.integrity_text.setPlainText(result.get("details", "No details"))
+        for i in reversed(range(self.repair_checks.count())):
+            item = self.repair_checks.takeAt(i)
+            if item.widget(): item.widget().deleteLater()
+        self.repair_package_checks = []
+        for package in result.get("packages", []):
+            check = QCheckBox(package); check.setChecked(True); self.repair_checks.addWidget(check); self.repair_package_checks.append(check)
+        self.repair_btn.setEnabled(bool(self.repair_package_checks))
+        if not self.repair_package_checks:
+            empty = QLabel("No affected packages reported by this scan."); empty.setObjectName("muted"); self.repair_checks.addWidget(empty)
+        boot_errors = next((out for label, rc, out in snapshot["results"] if label == "Recent boot errors"), "")
+        error_lines = [line for line in boot_errors.splitlines() if line.strip() and "no entries" not in line.lower()]
+        self.journal_status.set_metric(str(len(error_lines)), "Recent journal error lines · inspect details below")
+        df = next((out for label, rc, out in snapshot["results"] if label == "Filesystem capacity"), "")
+        root_line = next((line for line in df.splitlines() if line.rstrip().endswith(" /") or " /" in line), "Capacity data unavailable")
+        self.storage_status.set_metric("See report", root_line.strip())
+        report = [f"=== {label} (exit {rc}) ===\n{output}" for label, rc, output in snapshot["results"]]
+        self.system_scan_text.setPlainText("\n\n".join(report))
+        self.health_scan_btn.setEnabled(True); self.health_scan_btn.setText("Run full scan")
+
+    def _health_scan_failed(self, message: str):
+        self.health_scan_btn.setEnabled(True); self.health_scan_btn.setText("Run full scan")
+        QMessageBox.critical(self, "Scan failed", message)
+
+    def repair_selected_packages(self):
+        selected = [c.text() for c in getattr(self, "repair_package_checks", []) if c.isChecked()]
+        if not selected: return
+        answer = QMessageBox.warning(self, "Confirm package reinstall", "This will ask pacman to reinstall these packages:\n\n" + ", ".join(selected) + "\n\nIt does not run fsck or overwrite arbitrary files. Review pacman's transaction in the terminal. Continue?", QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        if answer != QMessageBox.Yes: return
+        ok, message = health_checks.open_action_terminal(["sudo", "pacman", "-S", *selected], "Reinstall selected gaming packages")
+        QMessageBox.information(self, "Repair terminal", message) if ok else QMessageBox.warning(self, "Could not start repair", message)
+
+    def refresh_optimizations(self):
+        if not hasattr(self, "optimization_layout"): return
+        while self.optimization_layout.count():
+            item = self.optimization_layout.takeAt(0)
+            if item.widget(): item.widget().deleteLater()
+        self.optimization_checks = {}
+        for item in health_checks.optimization_candidates():
+            row = QFrame(); row.setObjectName("softPanel"); rl = QHBoxLayout(row); rl.setContentsMargins(12, 9, 12, 9)
+            check = QCheckBox(item["title"]); check.setEnabled(bool(item.get("available"))); check.setToolTip(item["description"])
+            text = QLabel(item["description"]); text.setWordWrap(True); text.setObjectName("muted")
+            column = QVBoxLayout(); column.addWidget(check); column.addWidget(text); rl.addLayout(column, 1)
+            action = QPushButton("Apply selected"); action.setEnabled(bool(item.get("available"))); action.clicked.connect(lambda checked=False, data=item, box=check: self.apply_optimization(data, box))
+            rl.addWidget(action); self.optimization_layout.addWidget(row); self.optimization_checks[item["id"]] = check
+        self.optimization_layout.addStretch(1)
+
+    def apply_optimization(self, item: dict, checkbox: QCheckBox):
+        if not checkbox.isChecked():
+            QMessageBox.information(self, "Select recommendation", "Tick the recommendation first so the action is explicit."); return
+        action = item.get("action")
+        if action == "profile":
+            self.show_page("library"); QMessageBox.information(self, "Per-game GameMode", "Select a game, enable GameMode, then Generate options and save/apply its profile."); return
+        if action == "tools":
+            self.show_page("tools"); QMessageBox.information(self, "Install GameMode", "Install GameMode from Gaming Tools, then use it per game in the library."); return
+        if action == "power":
+            current = (item.get("current") or "").strip()
+            if current == "performance":
+                command = ["powerprofilesctl", "set", "balanced"]; title = "Restore balanced power profile"
+            else:
+                command = ["powerprofilesctl", "set", "performance"]; title = "Set performance power profile"
+            warning = "This can increase power draw, fan noise and temperature. You can switch back to balanced afterward."
+        elif action == "trim":
+            if item.get("current") == "enabled":
+                QMessageBox.information(self, "Already enabled", "The periodic fstrim timer is already enabled."); return
+            command = ["sudo", "systemctl", "enable", "--now", "fstrim.timer"]; title = "Enable periodic SSD TRIM"
+            warning = "This enables the standard weekly SSD TRIM timer. It is storage maintenance, not an FPS optimization."
+        else: return
+        answer = QMessageBox.question(self, title, warning + "\n\nOpen a terminal to review and run the command?", QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        if answer != QMessageBox.Yes: return
+        ok, message = health_checks.open_action_terminal(command, title)
+        QMessageBox.information(self, title, message) if ok else QMessageBox.warning(self, title, message)
+
+    # ---------- tray/navigation ----------
+    def _setup_tray(self):
+        if not QSystemTrayIcon.isSystemTrayAvailable(): self.tray = None; return
+        self.tray = QSystemTrayIcon(self); self.tray.setToolTip(APP_NAME)
+        menu = QMenu(); show = QAction("Open Gaming Cockpit", self); show.triggered.connect(self.showNormal); menu.addAction(show)
+        refresh = QAction("Refresh system", self); refresh.triggered.connect(self.refresh_all); menu.addAction(refresh)
+        menu.addSeparator(); quit_action = QAction("Quit", self); quit_action.triggered.connect(QApplication.quit); menu.addAction(quit_action)
+        self.tray.setContextMenu(menu); self.tray.show()
+
+    def show_page(self, key: str):
+        keys = list(self.page_map.keys()); self.pages.setCurrentIndex(keys.index(key))
+        current_page = self.pages.currentWidget()
+        opacity = QGraphicsOpacityEffect(current_page); current_page.setGraphicsEffect(opacity)
+        self.page_animation = QPropertyAnimation(opacity, b"opacity", self); self.page_animation.setDuration(170); self.page_animation.setStartValue(0.72); self.page_animation.setEndValue(1.0); self.page_animation.setEasingCurve(QEasingCurve.OutCubic); self.page_animation.start()
+        for name, button in self.nav_buttons.items():
+            button.setProperty("active", name == key); button.style().unpolish(button); button.style().polish(button)
+        if key == "tools": self.refresh_tools()
+        if key == "profiles": self.refresh_profiles()
+        if key == "performance": self.refresh_diagnostics()
+        if key == "health": self.refresh_optimizations()
+
+    # ---------- monitoring ----------
+    def refresh_stats(self):
+        snap = self.monitor.snapshot(); cpu = snap["cpu"]; used = snap["ram_used"]; total = snap["ram_total"]; gpu = snap["gpu"]
+        cpu_text = f"{cpu:.0f}%" if cpu is not None else "—"
+        ram_pct = (used / total * 100) if total else None
+        self.cpu_card.set_metric(cpu_text, "Total processor utilization", cpu)
+        self.ram_card.set_metric(f"{human_bytes(used)}" if total else "N/A", f"of {human_bytes(total)}" if total else "Memory telemetry unavailable", ram_pct)
+        self.perf_cpu.set_metric(cpu_text, "Overall CPU load", cpu)
+        if gpu:
+            gu = gpu["util"]
+            self.gpu_card.set_metric(f"{gu:.0f}%" if gu is not None else "N/A", gpu["name"], gu)
+            if gpu["mem_used"] is not None and gpu["mem_total"]:
+                vram_pct = gpu["mem_used"] / gpu["mem_total"] * 100
+                self.vram_card.set_metric(f"{gpu['mem_used']/1024:.1f} / {gpu['mem_total']/1024:.1f} GB", "Dedicated VRAM used / total", vram_pct)
+            else: self.vram_card.set_metric("N/A", "VRAM telemetry unavailable")
+            self.perf_gpu.set_metric(f"{gu:.0f}%" if gu is not None else "N/A", "NVIDIA GPU load", gu)
+            self.temp_card.set_metric(f"{gpu['temp']:.0f} °C" if gpu["temp"] is not None else "N/A", f"Core clock {gpu['clock']:.0f} MHz" if gpu["clock"] is not None else "GPU temperature")
+            self.power_card.set_metric(f"{gpu['power']:.0f} W" if gpu["power"] is not None else "N/A", f"of {gpu['power_limit']:.0f} W limit" if gpu["power_limit"] is not None else "Board power")
+            self.perf_temp.set_metric(f"{gpu['temp']:.0f} °C" if gpu["temp"] is not None else "N/A", "GPU core temperature")
+            self.perf_power.set_metric(f"{gpu['power']:.0f} W" if gpu["power"] is not None else "N/A", f"GPU clock {gpu['clock']:.0f} MHz" if gpu["clock"] is not None else "Board power")
+            self.hero_gpu.setText(gpu["name"]); self.hero_driver.setText(f"Driver {gpu['driver']}"); self.gpu_badge.setText("◉  NVIDIA GPU CONNECTED")
+            self.stack_labels["nvidia"].setText(f"Driver {gpu['driver']}")
+            self.hero_sub.setText(f"{gpu['name']}  ·  Driver {gpu['driver']}  ·  {os.environ.get('XDG_SESSION_TYPE','desktop').title()} session")
+        else:
+            for card in [self.gpu_card, self.vram_card, self.temp_card, self.power_card, self.perf_gpu, self.perf_temp, self.perf_power]: card.set_metric("N/A", "nvidia-smi unavailable")
+            self.hero_gpu.setText("NVIDIA GPU not detected"); self.hero_driver.setText("Install or verify NVIDIA driver"); self.gpu_badge.setText("◉  GPU NOT DETECTED")
+            self.stack_labels["nvidia"].setText("Not detected")
+            self.hero_sub.setText("CPU and memory monitoring are available; NVIDIA telemetry needs nvidia-smi.")
+        self.cpu_trend_value.setText(cpu_text); self.gpu_trend_value.setText(f"{gpu['util']:.0f}%" if gpu and gpu["util"] is not None else "—")
+        self.cpu_spark.set_values(self.monitor.cpu_history); self.gpu_spark.set_values(self.monitor.gpu_history)
+        self.cpu_spark_perf.set_values(self.monitor.cpu_history); self.gpu_spark_perf.set_values(self.monitor.gpu_history)
+        self.side_steam.setText("●  Steam: running" if steam.detect_steam_running() else "●  Steam: closed")
+        self.stack_labels["steam"].setText("Running" if steam.detect_steam_running() else ("Installed" if shutil.which("steam") else "Not detected"))
+        for key, cmd in [("mangohud", "mangohud"), ("gamemode", "gamemoderun"), ("gamescope", "gamescope"), ("protontricks", "protontricks")]:
+            self.stack_labels[key].setText("Installed" if shutil.which(cmd) else "Missing")
+        self.apply_btn.setEnabled(bool(self.selected_game) and not steam.detect_steam_running())
+        self.apply_btn.setToolTip("Fully exit Steam, including its tray icon, before applying." if steam.detect_steam_running() else "Writes launch options and Proton selection with timestamped backups.")
+
+    def refresh_diagnostics(self):
+        if not hasattr(self, "diag_text"): return
+        lines = [f"Desktop: {os.environ.get('XDG_CURRENT_DESKTOP', 'Unknown')}", f"Session: {os.environ.get('XDG_SESSION_TYPE', 'Unknown')}", f"Kernel: {run_text(['uname', '-r']) or 'Unknown'}", f"CPU: {self._cpu_model()}"]
+        gpu = self.monitor.gpu()
+        if gpu: lines += [f"GPU: {gpu['name']}", f"NVIDIA driver: {gpu['driver']}", f"GPU utilization: {gpu['util']}%", f"VRAM: {gpu['mem_used']} / {gpu['mem_total']} MiB", f"Temperature: {gpu['temp']} °C", f"Power: {gpu['power']} / {gpu['power_limit']} W"]
+        else: lines.append("GPU: nvidia-smi not available")
+        lines += [f"Steam running: {'yes' if steam.detect_steam_running() else 'no'}", f"Steam games discovered: {len(self.games)}", f"Custom Proton tools: {len(steam.installed_compat_tools())}", f"MangoHud: {'installed' if shutil.which('mangohud') else 'missing'}", f"GameMode: {'installed' if shutil.which('gamemoderun') else 'missing'}"]
+        self.diag_text.setPlainText("\n".join(lines))
+
+    @staticmethod
+    def _cpu_model() -> str:
+        try:
+            for line in Path("/proc/cpuinfo").read_text().splitlines():
+                if line.lower().startswith("model name"):
+                    return line.split(":", 1)[1].strip()
+        except OSError: pass
+        return "Unknown CPU"
+
+    def export_telemetry(self):
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        default = str(Path.home() / "Documents" / f"cachyos-gaming-cockpit-{stamp}.csv")
+        path, _ = QFileDialog.getSaveFileName(self, "Export telemetry history", default, "CSV files (*.csv)")
+        if not path: return
+        histories = [self.monitor.cpu_history, self.monitor.gpu_history, self.monitor.ram_history]
+        count = max((len(items) for items in histories), default=0)
+        try:
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+            with open(path, "w", newline="", encoding="utf-8") as handle:
+                writer = csv.writer(handle)
+                writer.writerow(["sample_from_oldest", "cpu_percent", "gpu_percent", "ram_percent"])
+                for idx in range(count):
+                    row = []
+                    for items in histories:
+                        offset = count - len(items)
+                        row.append(f"{items[idx - offset]:.2f}" if idx >= offset else "")
+                    writer.writerow([idx, *row])
+            QMessageBox.information(self, "Telemetry exported", f"Saved {count} samples to:\n{path}")
+        except OSError as exc:
+            QMessageBox.critical(self, "Export failed", str(exc))
+
+    def refresh_all(self):
+        self.refresh_games(); self.refresh_stats(); self.refresh_tools(); self.refresh_diagnostics()
+
+    # ---------- library ----------
+    def refresh_games(self):
+        self.games, self.scan_errors = steam.discover_games()
+        if hasattr(self, "game_table"): self._populate_game_table()
+        if hasattr(self, "recent_list"):
+            self.recent_list.clear()
+            for game in self.games[:10]:
+                item = QListWidgetItem(f"▣  {game.name}   ·   AppID {game.appid}"); item.setData(Qt.UserRole, game.appid); self.recent_list.addItem(item)
+            if not self.games: self.recent_list.addItem("No Steam games found. Open Steam and rescan.")
+        if hasattr(self, "hero_title"): self.hero_title.setText(f"{len(self.games)} Steam games discovered.")
+        if hasattr(self, "library_total"):
+            self.library_total.set_metric(str(len(self.games)), "Across detected Steam libraries")
+            self.library_profiles.set_metric(str(len(self.profile_data.get("games", {}))), "Saved per-game profiles")
+            self.library_proton.set_metric(str(len(steam.installed_compat_tools())), "Custom compatibility tools")
+            self.library_roots.set_metric(str(len({str(g.steamapps) for g in self.games})), "Detected game library folders")
+            self.library_subtitle.setText(f"{len(self.games)} installed titles · {len({str(g.steamapps) for g in self.games})} game library folders · {len(steam.installed_compat_tools())} custom Proton tools")
+        if hasattr(self, "diag_text"): self.refresh_diagnostics()
+
+    def _populate_game_table(self):
+        if not hasattr(self, "game_table"): return
+        self.game_table.setRowCount(0); query = self.game_search.text().strip().lower()
+        mode = self.game_filter.currentText() if hasattr(self, "game_filter") else "All games"
+        games = list(self.games)
+        if hasattr(self, "game_sort") and self.game_sort.currentText() == "Recently installed":
+            games.sort(key=lambda g: g.manifest.stat().st_mtime if g.manifest.exists() else 0, reverse=True)
+        else: games.sort(key=lambda g: g.name.lower())
+        favorites = set(self.profile_data.get("favorites", []))
+        for game in games:
+            if query and query not in game.name.lower() and query not in game.appid: continue
+            saved = game.appid in self.profile_data.get("games", {})
+            _, proton = steam.read_game_settings(game)
+            if mode == "Favorites" and game.appid not in favorites: continue
+            if mode == "With saved profile" and not saved: continue
+            if mode == "Custom Proton" and not proton: continue
+            if mode == "AION 2" and game.appid != "141207476": continue
+            row = self.game_table.rowCount(); self.game_table.insertRow(row)
+            values = [game.name, game.appid, game.steamapps.parent.name, "Saved profile" if saved else (proton or "Steam default")]
+            for col, text in enumerate(values):
+                item = QTableWidgetItem(text)
+                if col == 0: item.setData(Qt.UserRole, game.appid)
+                self.game_table.setItem(row, col, item)
+        self.game_table.resizeRowsToContents()
+
+    def filter_games(self, _text): self._populate_game_table()
+
+    def toggle_favorite(self):
+        if not self.selected_game: return
+        favorites = set(self.profile_data.get("favorites", [])); appid = self.selected_game.appid
+        if appid in favorites: favorites.remove(appid)
+        else: favorites.add(appid)
+        self.profile_data["favorites"] = sorted(favorites); profiles.save_profiles(self.profile_data)
+        self.favorite_btn.setText("★ Favorited" if appid in favorites else "☆ Favorite")
+        self._populate_game_table()
+
+    def select_game_from_table(self):
+        rows = self.game_table.selectionModel().selectedRows()
+        if not rows: return
+        appid = self.game_table.item(rows[0].row(), 0).data(Qt.UserRole)
+        game = next((g for g in self.games if g.appid == appid), None)
+        if game: self.load_game(game)
+
+    def open_game_from_recent(self, item):
+        appid = item.data(Qt.UserRole)
+        self.show_page("library")
+        for row in range(self.game_table.rowCount()):
+            if self.game_table.item(row, 0).data(Qt.UserRole) == appid: self.game_table.selectRow(row); return
+
+    def _set_game_detail_enabled(self, enabled: bool):
+        for widget in [self.launch_editor, self.sharpen_check, self.sharpen_value, self.mangohud_check, self.gamemode_check,
+                       self.ngx_check, self.preset_combo, self.proton_combo, self.generate_btn, self.copy_btn,
+                       self.save_profile_btn, self.apply_btn, self.launch_game_btn, self.open_game_folder_btn, self.aion2_preset_btn, self.favorite_btn]: widget.setEnabled(enabled)
+
+    def load_game(self, game: steam.SteamGame):
+        self.selected_game = game; launch, proton_tool = steam.read_game_settings(game)
+        self._loading_game = True; profile = self.profile_data.get("games", {}).get(game.appid)
+        if profile:
+            launch = profile.get("launch_options", launch); proton_tool = profile.get("proton_tool", proton_tool)
+        self.launch_editor.setPlainText(launch); self.game_name.setText(game.name)
+        self.game_meta.setText(f"AppID {game.appid}  ·  {game.path}\n" + ("Saved local profile loaded" if profile else "Loaded from Steam localconfig.vdf"))
+        self.proton_combo.clear(); self.proton_combo.addItem("Steam default")
+        for tool in steam.installed_compat_tools(): self.proton_combo.addItem(tool)
+        if proton_tool:
+            idx = self.proton_combo.findText(proton_tool)
+            if idx < 0: self.proton_combo.addItem(f"{proton_tool} (not detected)"); idx = self.proton_combo.count() - 1
+            self.proton_combo.setCurrentIndex(idx)
+        else: self.proton_combo.setCurrentIndex(0)
+        self.sharpen_check.setChecked("__GL_SHARPEN_ENABLE=1" in launch)
+        m = re.search(r"__GL_SHARPEN_VALUE=(\d+)", launch)
+        if m: self.sharpen_value.setValue(int(m.group(1)))
+        self.mangohud_check.setChecked("mangohud" in launch.lower())
+        self.gamemode_check.setChecked("gamemoderun" in launch.lower())
+        self.ngx_check.setChecked("PROTON_ENABLE_NGX_UPDATER=1" in launch)
+        pm = re.search(r"DXVK_NVAPI_DRS_NGX_DLSS_SR_OVERRIDE_RENDER_PRESET_SELECTION=([^\s]+)", launch)
+        if pm:
+            idx = self.preset_combo.findData(pm.group(1))
+            if idx >= 0: self.preset_combo.setCurrentIndex(idx)
+        self._loading_game = False; self._set_game_detail_enabled(True)
+        self.favorite_btn.setText("★ Favorited" if game.appid in set(self.profile_data.get("favorites", [])) else "☆ Favorite")
+        self.aion2_preset_btn.setVisible(game.appid == "141207476")
+        self.refresh_stats()
+
+    def load_aion2_profile(self):
+        if not self.selected_game or self.selected_game.appid != "141207476": return
+        launcher = str(Path.home() / ".local/bin/a2qlinux-steam")
+        options = (
+            "__GL_SHARPEN_ENABLE=1 __GL_SHARPEN_VALUE=40 "
+            "PROTON_ENABLE_NGX_UPDATER=1 "
+            "DXVK_NVAPI_DRS_NGX_DLSS_SR_OVERRIDE=on "
+            "DXVK_NVAPI_DRS_SL_DLSS_OVERRIDE=on "
+            "DXVK_NVAPI_DRS_NGX_DLSS_SR_OVERRIDE_RENDER_PRESET_SELECTION=render_preset_k "
+            f"{launcher} mangohud %command%"
+        )
+        self.launch_editor.setPlainText(options)
+        self.sharpen_check.setChecked(True); self.sharpen_value.setValue(40)
+        self.mangohud_check.setChecked(True); self.gamemode_check.setChecked(False); self.ngx_check.setChecked(True)
+        idx = self.preset_combo.findData("render_preset_k")
+        if idx >= 0: self.preset_combo.setCurrentIndex(idx)
+        QMessageBox.information(self, "AION 2 profile loaded", "Loaded your known AION 2 setup: DLSS preset K, NVIDIA sharpening 40, NGX updater and your A2Q launcher with MangoHud. Review it, then save or apply to Steam. No debug indicators are included.")
+
+    def launch_selected_game(self):
+        if not self.selected_game: return
+        uri = f"steam://rungameid/{self.selected_game.appid}"
+        try:
+            subprocess.Popen(["xdg-open", uri], start_new_session=True)
+        except OSError as exc:
+            QMessageBox.warning(self, "Couldn't launch game", str(exc))
+
+    def open_selected_game_folder(self):
+        if not self.selected_game: return
+        if not self.selected_game.path.exists():
+            QMessageBox.warning(self, "Game folder not found", str(self.selected_game.path)); return
+        try:
+            subprocess.Popen(["xdg-open", str(self.selected_game.path)], start_new_session=True)
+        except OSError as exc:
+            QMessageBox.warning(self, "Couldn't open folder", str(exc))
+
+    def generate_launch_options(self):
+        if not self.selected_game: return
+        current = self.launch_editor.toPlainText().strip()
+        managed = [r"__GL_SHARPEN_ENABLE=\S+", r"__GL_SHARPEN_VALUE=\S+", r"PROTON_ENABLE_NGX_UPDATER=\S+",
+                   r"DXVK_NVAPI_DRS_NGX_DLSS_SR_OVERRIDE=\S+", r"DXVK_NVAPI_DRS_SL_DLSS_OVERRIDE=\S+",
+                   r"DXVK_NVAPI_DRS_NGX_DLSS_SR_OVERRIDE_RENDER_PRESET_SELECTION=\S+",
+                   r"DXVK_NVAPI_SET_NGX_DEBUG_OPTIONS=\S+", r"ENABLE_VKBASALT=\S+"]
+        for pattern in managed: current = re.sub(pattern, "", current)
+        current = re.sub(r"\s+", " ", current).strip()
+        prefix = []
+        if self.sharpen_check.isChecked(): prefix += ["__GL_SHARPEN_ENABLE=1", f"__GL_SHARPEN_VALUE={self.sharpen_value.value()}"]
+        if self.ngx_check.isChecked(): prefix.append("PROTON_ENABLE_NGX_UPDATER=1")
+        preset = self.preset_combo.currentData()
+        if preset: prefix += ["DXVK_NVAPI_DRS_NGX_DLSS_SR_OVERRIDE=on", "DXVK_NVAPI_DRS_SL_DLSS_OVERRIDE=on", f"DXVK_NVAPI_DRS_NGX_DLSS_SR_OVERRIDE_RENDER_PRESET_SELECTION={preset}"]
+        if not current: current = "%command%"
+        for wrapper, checked in [("mangohud", self.mangohud_check.isChecked()), ("gamemoderun", self.gamemode_check.isChecked())]:
+            if checked and wrapper not in current.lower():
+                current = current.replace("%command%", f"{wrapper} %command%") if "%command%" in current else f"{wrapper} {current} %command%"
+        self.launch_editor.setPlainText(" ".join(prefix + [current]).strip())
+
+    def copy_launch_options(self):
+        QApplication.clipboard().setText(self.launch_editor.toPlainText()); QMessageBox.information(self, "Copied", "Launch options copied.")
+
+    def save_game_profile(self):
+        if not self.selected_game: return
+        self.profile_data.setdefault("games", {})[self.selected_game.appid] = {"name": self.selected_game.name, "launch_options": self.launch_editor.toPlainText(), "proton_tool": self.proton_combo.currentText().replace(" (not detected)", "")}
+        profiles.save_profiles(self.profile_data); QMessageBox.information(self, "Saved", f"Saved local profile for {self.selected_game.name}. Steam has not been changed.")
+
+    def apply_to_steam(self):
+        if not self.selected_game: return
+        if steam.detect_steam_running(): QMessageBox.warning(self, "Close Steam first", "Fully exit Steam, including its tray icon, before applying settings."); return
+        proton = self.proton_combo.currentText().replace(" (not detected)", "")
+        try: backups = steam.write_game_settings(self.selected_game, self.launch_editor.toPlainText(), proton)
+        except Exception as exc: QMessageBox.critical(self, "Steam update failed", str(exc)); return
+        QMessageBox.information(self, "Steam updated", f"Updated {self.selected_game.name}.\n\nBackups:\n" + "\n".join(map(str, backups)))
+        self.refresh_stats()
+
+    # ---------- profiles ----------
+    def refresh_profiles(self):
+        if not hasattr(self, "profile_list"): return
+        self.profile_data = profiles.load_profiles(); self.profile_list.clear()
+        for name in sorted(self.profile_data.get("templates", {}), key=str.lower): self.profile_list.addItem(name)
+        if not self.profile_data.get("templates"): self.profile_desc.setText("No reusable templates yet. Select a game in the Game Library and save its settings as a profile.")
+
+    def save_template_profile(self):
+        if not self.selected_game: QMessageBox.information(self, "Select a game", "Open Game Library and select a game first."); return
+        name = self.profile_name.text().strip()
+        if not name: QMessageBox.warning(self, "Name required", "Enter a profile name."); return
+        self.profile_data.setdefault("templates", {})[name] = {"launch_options": self.launch_editor.toPlainText(), "proton_tool": self.proton_combo.currentText().replace(" (not detected)", ""), "source_game": self.selected_game.name}
+        profiles.save_profiles(self.profile_data); self.profile_name.clear(); self.refresh_profiles()
+
+    def describe_template(self, current, previous=None):
+        if not current: return
+        data = self.profile_data.get("templates", {}).get(current.text(), {})
+        self.profile_desc.setText(f"From: {data.get('source_game', 'Unknown game')}\n\n{data.get('launch_options', '')}")
+
+    def load_selected_template_into_game(self):
+        item = self.profile_list.currentItem()
+        if not item: return
+        if not self.selected_game: QMessageBox.information(self, "Select a game", "Select a destination game in Game Library first."); return
+        data = self.profile_data.get("templates", {}).get(item.text(), {})
+        self.launch_editor.setPlainText(data.get("launch_options", "")); proton = data.get("proton_tool", "Steam default")
+        idx = self.proton_combo.findText(proton)
+        if idx < 0 and proton != "Steam default": self.proton_combo.addItem(proton + " (not detected)"); idx = self.proton_combo.count() - 1
+        if idx >= 0: self.proton_combo.setCurrentIndex(idx)
+        self.show_page("library"); QMessageBox.information(self, "Profile loaded", f"Loaded '{item.text()}'. Review settings and apply to Steam when ready.")
+
+    def copy_selected_template(self):
+        item = self.profile_list.currentItem()
+        if item: QApplication.clipboard().setText(self.profile_data.get("templates", {}).get(item.text(), {}).get("launch_options", "")); QMessageBox.information(self, "Copied", "Profile launch options copied.")
+
+    def delete_selected_template(self):
+        item = self.profile_list.currentItem()
+        if not item: return
+        if QMessageBox.question(self, "Delete profile", f"Delete '{item.text()}'?") != QMessageBox.Yes: return
+        self.profile_data.get("templates", {}).pop(item.text(), None); profiles.save_profiles(self.profile_data); self.refresh_profiles()
+
+    # ---------- tool install / launch ----------
+    def refresh_tools(self):
+        if not self.tool_cards: return
+        installed = system_tools.installed_package_set()
+        installed_count = 0
+        for tool_id, entry in self.tool_cards.items():
+            tool = entry["tool"]; state = system_tools.detect_tool(tool, installed)
+            entry["optional"].setVisible(bool(tool.get("optional_packages")) and state["installed"] and bool(state["optional_missing"]))
+            entry["optional"].setToolTip("Install optional packages: " + ", ".join(state["optional_missing"]))
+            if state["installed"]:
+                installed_count += 1; entry["status"].setText("● INSTALLED"); entry["status"].setStyleSheet("color:#66e0bd;font-size:10px;font-weight:950")
+                can_launch = bool(tool.get("launch") and shutil.which(tool["launch"])) or bool(state.get("flatpak_installed"))
+                entry["action"].setText("Open tool" if can_launch else ("Detected" if tool["kind"] == "local" else "Installed"))
+                entry["action"].setEnabled(can_launch or bool(tool.get("warning")))
+            else:
+                entry["status"].setText("○ NOT INSTALLED"); entry["status"].setStyleSheet("color:#f2bb7d;font-size:10px;font-weight:950")
+                entry["action"].setText("Install AUR" if tool["kind"] == "aur" else "Install")
+                entry["action"].setEnabled(tool["kind"] in ("repo", "aur", "flatpak"))
+        self.tools_count.setText(f"{installed_count} / {len(self.tool_cards)} tools installed")
+        self.filter_tool_cards()
+
+    def filter_tool_cards(self, *_):
+        if not hasattr(self, "tool_search"): return
+        query = self.tool_search.text().strip().lower(); category = self.tool_category.currentText()
+        for i, (tool_id, entry) in enumerate(self.tool_cards.items()):
+            tool = entry["tool"]
+            visible = (category == "All tools" or tool["category"] == category) and (not query or query in tool["name"].lower() or query in tool["summary"].lower() or query in tool["category"].lower())
+            entry["widget"].setVisible(visible)
+
+    def install_optional_tool_support(self, tool_id: str):
+        entry = self.tool_cards.get(tool_id)
+        if not entry: return
+        tool = entry["tool"]
+        state = system_tools.detect_tool(tool, system_tools.installed_package_set())
+        packages = state.get("optional_missing", [])
+        if not packages: return
+        ok, message = system_tools.install_optional_packages(tool, packages)
+        if ok: QMessageBox.information(self, "Optional support installer opened", message + "\n\nThe packages are optional and may require the multilib repository.")
+        else: QMessageBox.warning(self, "Couldn't open installer", message)
+
+    def tool_action(self, tool_id: str):
+        entry = self.tool_cards.get(tool_id)
+        if not entry: return
+        tool = entry["tool"]; installed = system_tools.detect_tool(tool, system_tools.installed_package_set())["installed"]
+        if installed:
+            binary = tool.get("launch", "")
+            if binary and shutil.which(binary) and tool.get("launch_terminal"):
+                ok, message = system_tools.open_terminal_command([binary], f"Launch {tool['name']}")
+                if not ok: QMessageBox.warning(self, "Couldn't open tool", message)
+            elif binary and shutil.which(binary):
+                try: subprocess.Popen([binary], start_new_session=True)
+                except OSError as exc: QMessageBox.warning(self, "Couldn't launch tool", str(exc))
+            elif tool.get("flatpak_id") and shutil.which("flatpak") and system_tools.flatpak_installed(tool["flatpak_id"]):
+                try: subprocess.Popen(["flatpak", "run", tool["flatpak_id"]], start_new_session=True)
+                except OSError as exc: QMessageBox.warning(self, "Couldn't launch Flatpak", str(exc))
+            elif tool.get("warning"):
+                QMessageBox.warning(self, tool["name"], tool["detail"])
+            else: QMessageBox.information(self, tool["name"], "This item is detected locally. It does not expose a standalone launcher.")
+            return
+        if tool.get("warning"):
+            answer = QMessageBox.warning(self, "Advanced tool warning", tool["detail"] + "\n\nDo you still want to open the AUR install terminal?", QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if answer != QMessageBox.Yes: return
+        ok, message = system_tools.install_tool(tool)
+        if ok: QMessageBox.information(self, "Installer opened", message + "\n\nAfter it completes, click Rescan tools.")
+        else: QMessageBox.warning(self, "Can't start installer", message)
+
+    # ---------- helpers ----------
+    def open_mangohud_folder(self):
+        path = Path.home() / ".config/MangoHud"; path.mkdir(parents=True, exist_ok=True)
+        subprocess.Popen(["xdg-open", str(path)])
+
+    def open_tool_config(self):
+        path = Path.home() / ".config/MangoHud"; path.mkdir(parents=True, exist_ok=True)
+        subprocess.Popen(["xdg-open", str(path)])
+
+
+def main():
+    app = QApplication(sys.argv); app.setApplicationName(APP_NAME); app.setOrganizationName("CachyOS Gaming Cockpit")
+    app.setStyle("Fusion"); app.setFont(QFont("Inter", 10)); app.setStyleSheet(STYLE)
+    window = MainWindow(); window.show(); sys.exit(app.exec())
+
+
+if __name__ == "__main__":
+    main()

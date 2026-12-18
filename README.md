@@ -1,0 +1,98 @@
+# CachyOS Gaming Cockpit
+
+**Version 0.3.0** — a local-first gaming control center for CachyOS / Arch Linux and KDE Plasma.
+
+## What's new in v0.3.0
+
+- Five persistent themes: Midnight Glass, Aurora, Violet Haze, Ember and Arctic.
+- Frosted-acrylic inspired translucent panels, rounded borders, soft shadows and subtle page fade transitions. Qt Widgets does not provide true backdrop blur for ordinary widgets; this is a translucent acrylic-style treatment, not compositor blur.
+- Expanded Steam library with collection metrics, search, A–Z/recently-installed sorting, favorites, and filters for saved profiles, custom Proton and AION 2.
+- New System Health & Tuning page with read-only package manifest checks, package database checks, recent boot journal errors, filesystem capacity and root filesystem type.
+- Optional full installed-package manifest scan; it may take several minutes and runs in the background.
+- Selective reinstall for packages reported with missing package-managed files. The app opens a visible terminal for `sudo pacman -S`; the user reviews and confirms the transaction.
+- Individually selectable recommendations for per-game GameMode, the performance power profile, and periodic SSD TRIM.
+- The health scan checks package-managed file presence; it is not a complete filesystem corruption detector. It never runs `fsck` on mounted filesystems. Actual filesystem repair must be performed offline from recovery/live media with the correct filesystem-specific tool.
+
+## Gaming tools catalogue
+
+The built-in catalogue currently covers Steam, MangoHud, GameMode, Gamescope, GOverlay, nvtop, Vulkan Tools, Protontricks, UMU, Lutris, OBS Studio, ProtonUp-Qt, Heroic, optional 32-bit libraries, and advanced vkBasalt. Package sources are explicitly identified as Arch/CachyOS repository or AUR. Repository package names are based on current Arch package references; availability still depends on enabled repositories (for example, `lib32-*` packages require multilib).
+
+AUR installs require Shelly. The app uses the user's interactive Shelly workflow and does not bypass PKGBUILD review or build prompts. Shelly's documented CLI supports AUR search and package installation workflows. See the links below.
+
+## Appearance tokens
+
+Theme palettes and shared UI tokens are in `main.py` (`apply_theme()` and `STYLE`). Edit the theme tuples to change background, panel, accent, blue and violet colors. Frosted panel opacity and corner radii are controlled in the `QFrame#card`, `QFrame#toolCard` and `QFrame#glassPanel` stylesheet rules.
+
+## Requirements
+
+- CachyOS / Arch Linux
+- Python 3 and PySide6
+- `pacman` for package detection and repo installation
+- Konsole recommended for visible install windows
+- `nvidia-smi` for NVIDIA telemetry (optional; CPU/RAM still work without it)
+- Shelly for AUR install buttons (optional)
+
+Install runtime dependencies:
+
+```fish
+sudo pacman -S --needed python pyside6
+```
+
+## Install / update
+
+Extract the ZIP and run:
+
+```fish
+chmod +x install.sh
+./install.sh
+```
+
+The installer copies the app to `~/.local/share/cachyos-gaming-cockpit`, creates `~/.local/bin/cachyos-gaming-cockpit`, installs a KDE desktop entry and a custom SVG icon. Re-running it updates the app. It does not overwrite user profiles in `~/.config/cachyos-gaming-cockpit/`.
+
+Launch:
+
+```fish
+~/.local/bin/cachyos-gaming-cockpit
+```
+
+## Install actions and safety
+
+- Each missing tool has its own Install button. The Cockpit opens Konsole (or a detected terminal fallback) and shows the actual package command.
+- You approve `sudo` authentication, package transactions, and AUR prompts yourself.
+- No `--noconfirm` flags are used.
+- AUR tools are identified as AUR, and the app recommends reviewing build files/prompts.
+- Tools are not auto-enabled in games after installation. For example, installing vkBasalt does not inject it into Steam launch options.
+- vkBasalt has a caution label because the user previously observed it crash AION 2 during startup when enabled. Do not enable it for AION 2.
+- Steam library scanning is read-only. Applying per-game settings requires Steam to be fully closed and creates timestamped backups of `localconfig.vdf` and, when needed, `config.vdf`.
+- The app does not modify game files, Proton DLLs, anti-cheat files, kernel modules, system driver settings, or system-wide environment files.
+
+## Telemetry notes
+
+CPU and RAM are read from Linux `/proc`. NVIDIA metrics are read with `nvidia-smi`. The app samples every two seconds. FPS and frametime are not fabricated or estimated; continue using MangoHud inside games for those metrics. Sparkline graphs show recent samples collected since the Cockpit was opened.
+
+## Uninstall
+
+```fish
+chmod +x uninstall.sh
+./uninstall.sh
+```
+
+The uninstaller removes the app, executable, desktop entry and app icon but preserves the user's profiles in `~/.config/cachyos-gaming-cockpit/`.
+
+## Development checks
+
+```fish
+python -m py_compile main.py steam.py profiles.py vdf.py system_tools.py tool_catalog.py health_checks.py
+python -m unittest discover -s tests
+```
+
+## Package references
+
+- [MangoHud on Arch Linux](https://wiki.archlinux.org/title/MangoHud)
+- [Gamescope on Arch Linux](https://wiki.archlinux.org/title/Gamescope)
+- [GameMode on Arch Linux](https://wiki.archlinux.org/title/GameMode)
+- [GOverlay manual](https://man.archlinux.org/man/goverlay.1.en)
+- [Protontricks package](https://archlinux.org/packages/extra/any/protontricks/)
+- [UMU launcher package](https://archlinux.org/packages/multilib/x86_64/umu-launcher/)
+- [Shelly CLI / CachyOS package management](https://wiki.cachyos.org/configuration/post_install_setup/)
+- [ProtonUp-Qt project and AUR options](https://github.com/DavidoTek/ProtonUp-Qt)
