@@ -56,12 +56,7 @@ class DriverUpdateTests(unittest.TestCase):
             "kernel_driver": "amdgpu",
         }
         installed = {"mesa": "25.0-1", "linux-cachyos": "6.15.1-1"}
-        with patch.object(driver_updates, "detect_gpus", return_value=[gpu]), \\
-             patch.object(driver_updates, "installed_packages", return_value=installed), \\
-             patch.object(driver_updates, "pending_updates", return_value={
-                 "updates": {"linux-cachyos": "6.15.1-1 → 6.15.2-1"},
-                 "source": "checkupdates", "fresh": True, "error": ""
-             }):
+        with patch.object(driver_updates, "detect_gpus", return_value=[gpu]), patch.object(driver_updates, "installed_packages", return_value=installed), patch.object(driver_updates, "pending_updates", return_value={"updates": {"linux-cachyos": "6.15.1-1 → 6.15.2-1"}, "source": "checkupdates", "fresh": True, "error": ""}):
             result = driver_updates.check_driver_updates()
             self.assertEqual(result["devices"][0]["status"], "update")
             self.assertIn("linux-cachyos", result["devices"][0]["updates"])
