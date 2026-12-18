@@ -451,7 +451,7 @@ class ArtworkLabel(QLabel):
             if movie.isValid():
                 self._movie = movie
                 self.setText("")
-                movie.setScaledSize(self.size() - QSize(22, 18))
+                movie.setScaledSize(QSize(max(1, self.width() - 22), max(1, self.height() - 18)))
                 self.setMovie(movie)
                 movie.start()
                 return
