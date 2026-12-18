@@ -1,8 +1,14 @@
 # CachyOS Gaming Cockpit
 
-**Version 0.4.0** — a local-first gaming control center for CachyOS / Arch Linux and KDE Plasma.
+**Version 0.4.1** — a local-first gaming control center for CachyOS / Arch Linux and KDE Plasma.
 
-## What's new in v0.4.0
+## What's new in v0.4.1
+
+- Fixed tab-switch rendering by isolating each built-in page in its own opaque host and scroll area; removed the full-page opacity layer that could leave overlapping page contents on some Qt/Plasma setups.
+- Reworked the UI into a dark frosted-acrylic style with electric-blue actions, violet customization accents, emerald health states, clearer split panels, and better scroll/splitter sizing.
+- Added shared UI tokens for background/panel/accent colors, acrylic opacity, card corner radii, and shadow softness. Existing controls, profile actions and game settings remain in place.
+
+## What's included from v0.4.0
 
 - Premium Steam library grid with locally cached cover artwork, search, favorites, launch shortcuts and game-profile selection.
 - Opt-in, per-game MangoHud CSV capture for FPS, 1% lows, frametimes, GPU load, VRAM and temperatures. Summaries are stored in a local SQLite database; online uploads are disabled.
@@ -25,7 +31,7 @@ AUR installs require Shelly. The app uses the user's interactive Shelly workflow
 
 ## Appearance tokens
 
-Theme palettes and shared UI tokens are in `main.py` (`apply_theme()` and `STYLE`). Edit the theme tuples to change background, panel, accent, blue and violet colors. Frosted panel opacity and corner radii are controlled in the `QFrame#card`, `QFrame#toolCard` and `QFrame#glassPanel` stylesheet rules.
+Theme palettes and shared UI tokens are in `main.py` (`UI_TOKENS`, `apply_theme()` and `STYLE`). Edit `background`, `panel`, `accent`, `blue`, and `purple` for colors; `glass_alpha` for panel opacity; `main_radius` / `inner_radius` for corner radius; and `shadow_blur` / `shadow_alpha` for elevation. Qt Widgets does not expose native backdrop blur for ordinary child widgets, so the frosted effect uses translucent panels, borders and shadows rather than compositor blur.
 
 ## Requirements
 
@@ -72,7 +78,7 @@ Launch:
 
 ## Telemetry notes
 
-CPU and RAM are read from Linux `/proc`. NVIDIA metrics are read with `nvidia-smi`. The app samples every two seconds. FPS and frametime are not fabricated or estimated; continue using MangoHud inside games for those metrics. Sparkline graphs show recent samples collected since the Cockpit was opened.
+CPU and RAM are read from Linux `/proc`. NVIDIA metrics are read with `nvidia-smi`. The app samples every two seconds. Per-game FPS and frametime history is imported only from opt-in MangoHud CSV captures; unavailable values are never estimated. Sparkline graphs show recent live hardware samples collected since the Cockpit was opened.
 
 ## Uninstall
 
