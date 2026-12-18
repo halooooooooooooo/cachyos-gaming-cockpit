@@ -60,6 +60,6 @@ if command -v gtk-update-icon-cache >/dev/null 2>&1; then
 fi
 
 echo
-echo "CachyOS Gaming Cockpit v0.4.0 installed."
+echo "CachyOS Gaming Cockpit v0.4.1 installed."
 echo "Launch it from KDE or run: $BIN_DIR/cachyos-gaming-cockpit"
 echo "Existing profiles in ~/.config/cachyos-gaming-cockpit/ were not modified."
