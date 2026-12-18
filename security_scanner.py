@@ -87,7 +87,7 @@ def run_scan(
         upper = line.upper()
         if upper.endswith(": OK") or upper.endswith(": FOUND") or "ERROR" in upper or "ACCESS DENIED" in upper:
             scanned += 1
-        if upper.endswith(": FOUND"):
+        if upper.endswith(" FOUND"):
             infected += 1
         if "ERROR" in upper or "ACCESS DENIED" in upper:
             errors += 1
