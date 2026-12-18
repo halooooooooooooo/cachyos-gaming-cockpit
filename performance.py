@@ -109,6 +109,11 @@ def parse_mangohud_csv(path: Path | str) -> dict[str, Any] | None:
     gpu_temp: list[float] = []
     vram: list[float] = []
     ram: list[float] = []
+    gpu_power: list[float] = []
+    cpu_temp: list[float] = []
+    cpu_clock: list[float] = []
+    gpu_clock: list[float] = []
+    gpu_mem_clock: list[float] = []
     try:
         with source.open("r", newline="", encoding="utf-8-sig", errors="replace") as handle:
             reader = csv.DictReader(handle)
@@ -129,17 +134,24 @@ def parse_mangohud_csv(path: Path | str) -> dict[str, Any] | None:
                     (("gpu_temp", "gpu_temperature", "temperature_gpu"), gpu_temp),
                     (("vram", "gpu_mem_used", "gpu_memory_used"), vram),
                     (("ram", "system_ram", "ram_used"), ram),
+                    (("gpu_power", "gpu_power_w", "power_gpu"), gpu_power),
+                    (("cpu_temp", "cpu_temperature", "temperature_cpu"), cpu_temp),
+                    (("cpu_mhz", "cpu_clock", "cpu_frequency", "cpu_clock_mhz"), cpu_clock),
+                    (("gpu_core_clock", "gpu_clock", "gpu_mhz", "gpu_frequency"), gpu_clock),
+                    (("gpu_mem_clock", "gpu_memory_clock", "gpu_mem_mhz"), gpu_mem_clock),
                 ):
                     value = _number(row, aliases)
                     if value is not None and value >= 0:
                         bucket.append(value)
     except (OSError, csv.Error, UnicodeError):
         return None
-    sample_count = max(len(fps), len(frametimes), len(gpu_load), len(cpu_load), len(gpu_temp))
+    sample_count = max(len(fps), len(frametimes), len(gpu_load), len(cpu_load), len(gpu_temp), len(cpu_temp), len(gpu_power))
     if sample_count == 0:
         return None
     lowest_count = max(1, math.ceil(len(fps) * 0.01)) if fps else 0
     lowest_fps = sorted(fps)[:lowest_count] if fps else []
+    lowest_01_count = max(1, math.ceil(len(fps) * 0.001)) if fps else 0
+    lowest_01_fps = sorted(fps)[:lowest_01_count] if fps else []
     try:
         recorded_at = source.stat().st_mtime
     except OSError:
@@ -150,13 +162,28 @@ def parse_mangohud_csv(path: Path | str) -> dict[str, Any] | None:
         "samples": sample_count,
         "duration_seconds": sample_count * DEFAULT_LOG_INTERVAL_MS / 1000.0,
         "avg_fps": _mean(fps),
+        "min_fps": min(fps) if fps else None,
+        "max_fps": max(fps) if fps else None,
         "one_percent_low": _mean(lowest_fps),
+        "zero_point_one_percent_low": _mean(lowest_01_fps),
         "avg_frametime_ms": _mean(frametimes),
+        "min_frametime_ms": min(frametimes) if frametimes else None,
+        "max_frametime_ms": max(frametimes) if frametimes else None,
         "p99_frametime_ms": _percentile(frametimes, 0.99),
         "avg_gpu_load": _mean(gpu_load),
         "avg_cpu_load": _mean(cpu_load),
         "avg_gpu_temp": _mean(gpu_temp),
         "max_gpu_temp": max(gpu_temp) if gpu_temp else None,
+        "avg_cpu_temp": _mean(cpu_temp),
+        "max_cpu_temp": max(cpu_temp) if cpu_temp else None,
+        "avg_gpu_power_w": _mean(gpu_power),
+        "max_gpu_power_w": max(gpu_power) if gpu_power else None,
+        "avg_cpu_clock_mhz": _mean(cpu_clock),
+        "max_cpu_clock_mhz": max(cpu_clock) if cpu_clock else None,
+        "avg_gpu_clock_mhz": _mean(gpu_clock),
+        "max_gpu_clock_mhz": max(gpu_clock) if gpu_clock else None,
+        "avg_gpu_mem_clock_mhz": _mean(gpu_mem_clock),
+        "max_gpu_mem_clock_mhz": max(gpu_mem_clock) if gpu_mem_clock else None,
         "peak_vram_mb": max(vram) if vram else None,
         "avg_ram_mb": _mean(ram),
     }
@@ -186,10 +213,36 @@ def _connect(data_dir: Path | str | None = None) -> sqlite3.Connection:
             avg_gpu_temp REAL,
             max_gpu_temp REAL,
             peak_vram_mb REAL,
-            avg_ram_mb REAL
+            avg_ram_mb REAL,
+            min_fps REAL,
+            max_fps REAL,
+            zero_point_one_percent_low REAL,
+            min_frametime_ms REAL,
+            max_frametime_ms REAL,
+            avg_cpu_temp REAL,
+            max_cpu_temp REAL,
+            avg_gpu_power_w REAL,
+            max_gpu_power_w REAL,
+            avg_cpu_clock_mhz REAL,
+            max_cpu_clock_mhz REAL,
+            avg_gpu_clock_mhz REAL,
+            max_gpu_clock_mhz REAL,
+            avg_gpu_mem_clock_mhz REAL,
+            max_gpu_mem_clock_mhz REAL
         )
         """
     )
+    # Extend databases created by earlier Cockpit versions without discarding history.
+    known = {row[1] for row in connection.execute("PRAGMA table_info(sessions)").fetchall()}
+    for column in (
+        "min_fps", "max_fps", "zero_point_one_percent_low", "min_frametime_ms",
+        "max_frametime_ms", "avg_cpu_temp", "max_cpu_temp", "avg_gpu_power_w",
+        "max_gpu_power_w", "avg_cpu_clock_mhz", "max_cpu_clock_mhz",
+        "avg_gpu_clock_mhz", "max_gpu_clock_mhz", "avg_gpu_mem_clock_mhz",
+        "max_gpu_mem_clock_mhz",
+    ):
+        if column not in known:
+            connection.execute(f"ALTER TABLE sessions ADD COLUMN {column} REAL")
     return connection
 
 
@@ -214,7 +267,14 @@ def ingest_logs(appid: str, game_name: str, data_dir: Path | str | None = None) 
                 summary["one_percent_low"], summary["avg_frametime_ms"],
                 summary["p99_frametime_ms"], summary["avg_gpu_load"], summary["avg_cpu_load"],
                 summary["avg_gpu_temp"], summary["max_gpu_temp"], summary["peak_vram_mb"],
-                summary["avg_ram_mb"],
+                summary["avg_ram_mb"], summary.get("min_fps"), summary.get("max_fps"),
+                summary.get("zero_point_one_percent_low"), summary.get("min_frametime_ms"),
+                summary.get("max_frametime_ms"), summary.get("avg_cpu_temp"),
+                summary.get("max_cpu_temp"), summary.get("avg_gpu_power_w"),
+                summary.get("max_gpu_power_w"), summary.get("avg_cpu_clock_mhz"),
+                summary.get("max_cpu_clock_mhz"), summary.get("avg_gpu_clock_mhz"),
+                summary.get("max_gpu_clock_mhz"), summary.get("avg_gpu_mem_clock_mhz"),
+                summary.get("max_gpu_mem_clock_mhz"),
             )
             before = connection.total_changes
             connection.execute(
@@ -223,8 +283,12 @@ def ingest_logs(appid: str, game_name: str, data_dir: Path | str | None = None) 
                     appid, game_name, log_path, recorded_at, samples, duration_seconds,
                     avg_fps, one_percent_low, avg_frametime_ms, p99_frametime_ms,
                     avg_gpu_load, avg_cpu_load, avg_gpu_temp, max_gpu_temp,
-                    peak_vram_mb, avg_ram_mb
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    peak_vram_mb, avg_ram_mb, min_fps, max_fps, zero_point_one_percent_low,
+                    min_frametime_ms, max_frametime_ms, avg_cpu_temp, max_cpu_temp,
+                    avg_gpu_power_w, max_gpu_power_w, avg_cpu_clock_mhz, max_cpu_clock_mhz,
+                    avg_gpu_clock_mhz, max_gpu_clock_mhz, avg_gpu_mem_clock_mhz,
+                    max_gpu_mem_clock_mhz
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 values,
             )
