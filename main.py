@@ -785,7 +785,7 @@ class MainWindow(QMainWindow):
         stack_card = QFrame(); stack_card.setObjectName("card"); sl = QVBoxLayout(stack_card); sl.setContentsMargins(17, 16, 17, 15)
         self._section_header(sl, "Gaming stack health", "Detected locally")
         self.stack_labels = {}
-        for key, title in [("nvidia", "NVIDIA driver"), ("steam", "Steam"), ("mangohud", "MangoHud"), ("gamemode", "GameMode"), ("gamescope", "Gamescope"), ("protontricks", "Protontricks")]:
+        for key, title in [("nvidia", "Graphics kernel driver"), ("steam", "Steam"), ("mangohud", "MangoHud"), ("gamemode", "GameMode"), ("gamescope", "Gamescope"), ("protontricks", "Protontricks")]:
             line = QHBoxLayout(); label = QLabel(title); status = QLabel("Checking")
             status.setStyleSheet("color:#8da1bd;font-weight:800;font-size:11px")
             line.addWidget(label); line.addStretch(1); line.addWidget(status); sl.addLayout(line); self.stack_labels[key] = status
@@ -1370,6 +1370,10 @@ class MainWindow(QMainWindow):
         self.driver_checked_label.setObjectName("muted")
         self.driver_checked_label.setWordWrap(True)
         status_layout.addWidget(self.driver_checked_label)
+        self.driver_auto_check = QCheckBox("Automatically check at startup and every 6 hours")
+        self.driver_auto_check.setChecked(bool(self.preferences.get("auto_driver_checks", True)))
+        self.driver_auto_check.toggled.connect(self.set_auto_driver_checks)
+        status_layout.addWidget(self.driver_auto_check)
 
         help_card, help_layout = self._card(layout)
         self._section_header(help_layout, "UPDATE SAFETY")
@@ -2040,6 +2044,7 @@ class MainWindow(QMainWindow):
 
     def driver_scan_finished(self, result: dict):
         self.driver_result = result
+        self.gpu_devices = result.get("devices", [])
         self.driver_check_btn.setEnabled(True)
         self.driver_check_btn.setText("Check drivers again")
         self.driver_table.setRowCount(0)
@@ -2081,6 +2086,17 @@ class MainWindow(QMainWindow):
         )
         self.driver_checked_label.setText(note)
         self.driver_update_btn.setEnabled(any(device.get("updates") for device in devices))
+
+    def set_auto_driver_checks(self, enabled: bool):
+        self.preferences["auto_driver_checks"] = bool(enabled)
+        self.save_preferences()
+        if not hasattr(self, "driver_timer"):
+            return
+        if enabled:
+            self.driver_timer.start()
+            self.start_driver_scan()
+        else:
+            self.driver_timer.stop()
 
     def driver_scan_failed(self, message: str):
         self.driver_check_btn.setEnabled(True)
@@ -2250,10 +2266,30 @@ class MainWindow(QMainWindow):
             self.stack_labels["nvidia"].setText(f"Driver {gpu['driver']}")
             self.hero_sub.setText(f"{gpu['name']}  ·  Driver {gpu['driver']}  ·  {os.environ.get('XDG_SESSION_TYPE','desktop').title()} session")
         else:
-            for card in [self.gpu_card, self.vram_card, self.temp_card, self.power_card, self.perf_gpu, self.perf_temp, self.perf_power]: card.set_metric("N/A", "nvidia-smi unavailable")
-            self.hero_gpu.setText("NVIDIA GPU not detected"); self.hero_driver.setText("Install or verify NVIDIA driver"); self.gpu_badge.setText("◉  GPU NOT DETECTED")
-            self.stack_labels["nvidia"].setText("Not detected")
-            self.hero_sub.setText("CPU and memory monitoring are available; NVIDIA telemetry needs nvidia-smi.")
+            devices = self.gpu_devices or driver_updates.detect_gpus()
+            self.gpu_devices = devices
+            for card in [self.gpu_card, self.vram_card, self.temp_card, self.power_card, self.perf_gpu, self.perf_temp, self.perf_power]:
+                card.set_metric("DETECTED" if devices else "N/A", "Sensor telemetry unavailable" if devices else "No supported GPU telemetry")
+            if devices:
+                primary = devices[0]
+                vendor = primary.get("vendor", "Graphics")
+                model = primary.get("name", f"{vendor} GPU")
+                kernel_driver = primary.get("kernel_driver", "unknown")
+                self.hero_gpu.setText(model)
+                self.hero_driver.setText(f"Kernel driver · {kernel_driver}")
+                self.gpu_badge.setText(f"◉  {vendor.upper()} GPU CONNECTED")
+                self.stack_labels["nvidia"].setText(f"{vendor} · {kernel_driver}")
+                self.hero_sub.setText(
+                    f"{vendor} graphics detected · kernel driver {kernel_driver}. "
+                    "Live vendor-specific sensors are not exposed through the NVIDIA nvidia-smi path on this device; "
+                    "MangoHud captures can still record supported in-game metrics."
+                )
+            else:
+                self.hero_gpu.setText("No NVIDIA / AMD GPU detected")
+                self.hero_driver.setText("Check GPU Driver Center")
+                self.gpu_badge.setText("◉  GPU NOT DETECTED")
+                self.stack_labels["nvidia"].setText("Not detected")
+                self.hero_sub.setText("CPU and memory monitoring are available; no supported NVIDIA or AMD PCI graphics device was found.")
         self.cpu_trend_value.setText(cpu_text); self.gpu_trend_value.setText(f"{gpu['util']:.0f}%" if gpu and gpu["util"] is not None else "—")
         self.cpu_spark.set_values(self.monitor.cpu_history); self.gpu_spark.set_values(self.monitor.gpu_history)
         self.cpu_spark_perf.set_values(self.monitor.cpu_history); self.gpu_spark_perf.set_values(self.monitor.gpu_history)
@@ -2268,8 +2304,13 @@ class MainWindow(QMainWindow):
         if not hasattr(self, "diag_text"): return
         lines = [f"Desktop: {os.environ.get('XDG_CURRENT_DESKTOP', 'Unknown')}", f"Session: {os.environ.get('XDG_SESSION_TYPE', 'Unknown')}", f"Kernel: {run_text(['uname', '-r']) or 'Unknown'}", f"CPU: {self._cpu_model()}"]
         gpu = self.monitor.gpu()
-        if gpu: lines += [f"GPU: {gpu['name']}", f"NVIDIA driver: {gpu['driver']}", f"GPU utilization: {gpu['util']}%", f"VRAM: {gpu['mem_used']} / {gpu['mem_total']} MiB", f"Temperature: {gpu['temp']} °C", f"Power: {gpu['power']} / {gpu['power_limit']} W"]
-        else: lines.append("GPU: nvidia-smi not available")
+        if gpu:
+            lines += [f"GPU: {gpu['name']}", f"NVIDIA driver: {gpu['driver']}", f"GPU utilization: {gpu['util']}%", f"VRAM: {gpu['mem_used']} / {gpu['mem_total']} MiB", f"Temperature: {gpu['temp']} °C", f"Power: {gpu['power']} / {gpu['power_limit']} W"]
+        elif self.gpu_devices:
+            lines += [f"GPU: {item['name']} · {item['vendor']} · kernel driver {item['kernel_driver']}" for item in self.gpu_devices]
+            lines.append("Live GPU sensor telemetry is unavailable through nvidia-smi; MangoHud may provide per-game readings.")
+        else:
+            lines.append("GPU: no supported NVIDIA / AMD PCI device detected")
         lines += [f"Steam running: {'yes' if steam.detect_steam_running() else 'no'}", f"Steam games discovered: {len(self.games)}", f"Custom Proton tools: {len(steam.installed_compat_tools())}", f"MangoHud: {'installed' if shutil.which('mangohud') else 'missing'}", f"GameMode: {'installed' if shutil.which('gamemoderun') else 'missing'}"]
         self.diag_text.setPlainText("\n".join(lines))
 
