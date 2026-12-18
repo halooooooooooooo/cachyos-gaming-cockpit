@@ -44,7 +44,8 @@ def scan_command(target: Path | str, binary: str | None = None) -> list[str]:
     path = Path(target).expanduser().resolve(strict=True)
     if not path.is_dir():
         raise ValueError("Choose an existing folder to scan.")
-    if any(path == root or root in path.parents for root in EXCLUDED_ROOTS):
+    protected_roots = {Path("/proc"), Path("/sys"), Path("/dev"), Path("/run")}
+    if path == Path("/") or any(path == root or root in path.parents for root in protected_roots):
         raise ValueError("Scanning /, /proc, /sys, /dev, /run or their subfolders is blocked. Choose a user folder.")
     return [
         executable,
