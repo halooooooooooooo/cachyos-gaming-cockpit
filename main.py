@@ -592,6 +592,7 @@ class MainWindow(QMainWindow):
         self.gpu_devices = driver_updates.detect_gpus()
         self.driver_worker = None
         self.clamav_worker = None
+        self.clamav_last_result: tuple[str, str] | None = None
         self._session_restore_checked = False
         self.recovered_sessions = game_sessions.recover_orphaned_sessions()
         self._build_ui()
@@ -2119,17 +2120,24 @@ class MainWindow(QMainWindow):
         installed = bool(security_scanner.clamav_binary())
         definitions = security_scanner.definitions_available()
         if not installed:
-            self.clamav_status.setText("ClamAV is not installed · scanning will offer to install it.")
+            default_message = "ClamAV is not installed · scanning will offer to install it."
             self.clamav_scan_btn.setText("Scan folder")
             self.clamav_update_btn.setEnabled(False)
         elif not definitions:
-            self.clamav_status.setText("ClamAV installed · virus definitions are missing. Update definitions before scanning.")
+            default_message = "ClamAV installed · virus definitions are missing. Update definitions before scanning."
             self.clamav_scan_btn.setText("Scan folder")
             self.clamav_update_btn.setEnabled(bool(security_scanner.freshclam_binary()))
         else:
-            self.clamav_status.setText("ClamAV ready · virus definitions found.")
+            default_message = "ClamAV ready · virus definitions found."
             self.clamav_scan_btn.setText("Scan selected folder")
             self.clamav_update_btn.setEnabled(bool(security_scanner.freshclam_binary()))
+        if self.clamav_last_result:
+            message, style = self.clamav_last_result
+            self.clamav_status.setText(message)
+            self.clamav_status.setStyleSheet(style)
+        else:
+            self.clamav_status.setText(default_message)
+            self.clamav_status.setStyleSheet("")
         self.clamav_scan_btn.setEnabled(not (self.clamav_worker and self.clamav_worker.isRunning()))
 
     def save_clamav_path(self, value: str):
@@ -2191,6 +2199,8 @@ class MainWindow(QMainWindow):
                 self.update_clamav_definitions()
             return
 
+        self.clamav_last_result = None
+        self.clamav_status.setStyleSheet("")
         self.clamav_log.clear()
         self.clamav_progress.setRange(0, 0)
         self.clamav_progress.setVisible(True)
@@ -2211,16 +2221,16 @@ class MainWindow(QMainWindow):
         self.clamav_progress.setRange(0, 100)
         if result["status"] == "clean":
             message = f"Scan complete · {result['scanned']} file result(s) · no detections."
-            self.clamav_status.setText(message)
-            self.clamav_status.setStyleSheet("color:#72e0b5;font-weight:850")
+            style = "color:#72e0b5;font-weight:850"
         elif result["status"] == "infected":
             message = f"Detection reported · {result['infected']} infected file(s) · {result['scanned']} file result(s). No files were changed."
-            self.clamav_status.setText(message)
-            self.clamav_status.setStyleSheet("color:#ffb276;font-weight:850")
+            style = "color:#ffb276;font-weight:850"
         else:
             message = f"Scan finished with errors · exit {result['returncode']} · {result['errors']} reported access / scan error(s)."
-            self.clamav_status.setText(message)
-            self.clamav_status.setStyleSheet("color:#e6bd80;font-weight:850")
+            style = "color:#e6bd80;font-weight:850"
+        self.clamav_last_result = (message, style)
+        self.clamav_status.setText(message)
+        self.clamav_status.setStyleSheet(style)
         if result.get("output"):
             self.clamav_log.appendPlainText("")
             self.clamav_log.appendPlainText(f"--- Scan summary: {message} ---")
@@ -2230,7 +2240,11 @@ class MainWindow(QMainWindow):
     def clamav_scan_failed(self, message: str):
         self.clamav_progress.setVisible(False)
         self.clamav_progress.setRange(0, 100)
-        self.clamav_status.setText("Scan could not start: " + message)
+        result_message = "Scan could not start: " + message
+        result_style = "color:#e6bd80;font-weight:850"
+        self.clamav_last_result = (result_message, result_style)
+        self.clamav_status.setText(result_message)
+        self.clamav_status.setStyleSheet(result_style)
         self.clamav_scan_btn.setEnabled(True)
         self.refresh_clamav_status()
 
