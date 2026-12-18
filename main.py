@@ -1516,6 +1516,481 @@ class MainWindow(QMainWindow):
         layout.addWidget(safety)
         return page
 
+
+    # ---------- Game selection helpers ----------
+    def _refresh_game_selectors(self):
+        for attribute in ("composer_game_combo", "logo_game_combo"):
+            combo = getattr(self, attribute, None)
+            if combo is None:
+                continue
+            preferred = self.selected_game.appid if self.selected_game else combo.currentData()
+            previous = combo.blockSignals(True)
+            combo.clear()
+            for game in self.games:
+                combo.addItem(game.name, game.appid)
+            if not self.games:
+                combo.addItem("No installed Steam games found", None)
+            index = combo.findData(str(preferred)) if preferred is not None else -1
+            combo.setCurrentIndex(index if index >= 0 else (0 if combo.count() else -1))
+            combo.blockSignals(previous)
+        if getattr(self, "logo_game_combo", None) and self.logo_game_combo.currentData():
+            self._logo_game_changed(self.logo_game_combo.currentIndex())
+        if self.selected_game:
+            self._sync_composer_from_library()
+
+    def _composer_game_changed(self, index: int):
+        if index < 0:
+            return
+        appid = self.composer_game_combo.currentData()
+        if not appid:
+            return
+        if not self.selected_game or self.selected_game.appid != str(appid):
+            self.select_game_from_grid(str(appid))
+
+    def _sync_composer_from_library(self):
+        if not hasattr(self, "composer_output") or not self.selected_game:
+            return
+        combo = self.composer_game_combo
+        previous = combo.blockSignals(True)
+        index = combo.findData(self.selected_game.appid)
+        if index >= 0:
+            combo.setCurrentIndex(index)
+        combo.blockSignals(previous)
+
+        self.composer_sharpen_check.setChecked(self.sharpen_check.isChecked())
+        self.composer_sharpen_value.setValue(self.sharpen_value.value())
+        self.composer_ngx_check.setChecked(self.ngx_check.isChecked())
+        self.composer_mangohud_check.setChecked(self.mangohud_check.isChecked())
+        self.composer_gamemode_check.setChecked(self.gamemode_check.isChecked())
+        self.composer_record_check.setChecked(self.record_perf_check.isChecked())
+        preset_index = self.composer_preset_combo.findData(self.preset_combo.currentData())
+        if preset_index >= 0:
+            self.composer_preset_combo.setCurrentIndex(preset_index)
+        self.composer_proton_combo.clear()
+        for index in range(self.proton_combo.count()):
+            self.composer_proton_combo.addItem(self.proton_combo.itemText(index))
+        proton_index = self.composer_proton_combo.findText(self.proton_combo.currentText())
+        if proton_index >= 0:
+            self.composer_proton_combo.setCurrentIndex(proton_index)
+        self.composer_output.setPlainText(self.launch_editor.toPlainText())
+
+    def _sync_logo_game(self, appid: str):
+        if not hasattr(self, "logo_game_combo"):
+            return
+        previous = self.logo_game_combo.blockSignals(True)
+        index = self.logo_game_combo.findData(str(appid))
+        if index >= 0:
+            self.logo_game_combo.setCurrentIndex(index)
+        self.logo_game_combo.blockSignals(previous)
+
+    def _apply_composer_values(self):
+        self.sharpen_check.setChecked(self.composer_sharpen_check.isChecked())
+        self.sharpen_value.setValue(self.composer_sharpen_value.value())
+        self.ngx_check.setChecked(self.composer_ngx_check.isChecked())
+        self.mangohud_check.setChecked(self.composer_mangohud_check.isChecked())
+        self.gamemode_check.setChecked(self.composer_gamemode_check.isChecked())
+        self.record_perf_check.setChecked(self.composer_record_check.isChecked())
+        self.preset_combo.setCurrentIndex(max(0, self.preset_combo.findData(self.composer_preset_combo.currentData())))
+        proton = self.composer_proton_combo.currentText()
+        index = self.proton_combo.findText(proton)
+        if index < 0 and proton:
+            self.proton_combo.addItem(proton)
+            index = self.proton_combo.findText(proton)
+        if index >= 0:
+            self.proton_combo.setCurrentIndex(index)
+        self.launch_editor.setPlainText(self.composer_output.toPlainText())
+
+    def generate_composer_options(self):
+        appid = self.composer_game_combo.currentData()
+        if not appid:
+            QMessageBox.information(self, "No Steam games", "Scan your Steam library before composing launch options.")
+            return
+        if not self.selected_game or self.selected_game.appid != str(appid):
+            self.select_game_from_grid(str(appid))
+        self._apply_composer_values()
+        self.generate_launch_options()
+        self.composer_output.setPlainText(self.launch_editor.toPlainText())
+
+    def copy_composer_options(self):
+        QApplication.clipboard().setText(self.composer_output.toPlainText())
+        self.hardware_action_status.setText("Launch command copied to the clipboard.") if hasattr(self, "hardware_action_status") else None
+
+    def save_composer_options(self):
+        if not self.selected_game:
+            QMessageBox.information(self, "Select a game", "Choose an installed game first.")
+            return
+        self._apply_composer_values()
+        self.save_game_profile()
+
+    def apply_composer_options(self):
+        if not self.selected_game:
+            QMessageBox.information(self, "Select a game", "Choose an installed game first.")
+            return
+        self._apply_composer_values()
+        self.apply_to_steam()
+
+    # ---------- Game logo actions ----------
+    def _logo_game_changed(self, index: int):
+        if index < 0 or not hasattr(self, "logo_game_combo"):
+            return
+        appid = self.logo_game_combo.currentData()
+        game = next((item for item in self.games if item.appid == str(appid)), None)
+        if not game:
+            return
+        self.logo_name_input.setText(game.name)
+        path = game_logos.logo_path(game.appid)
+        if path and path.suffix.lower() == ".svg":
+            try:
+                self.logo_preview_svg = path.read_text(encoding="utf-8")
+                pixmap = svg_pixmap(self.logo_preview_svg, 1200, 400)
+                if not pixmap.isNull():
+                    self.logo_preview.setPixmap(pixmap.scaled(self.logo_preview.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+                self.logo_status.setText(f"Saved logo loaded for {game.name}. Generate a new design or export this SVG.")
+                return
+            except OSError:
+                pass
+        self.logo_preview_svg = ""
+        self.logo_preview.setPixmap(QPixmap())
+        self.logo_preview.setText("Generate a preview to create a logo for this game.")
+        self.logo_status.setText(f"No custom SVG logo is saved for {game.name} yet.")
+
+    def generate_logo_preview(self):
+        appid = self.logo_game_combo.currentData()
+        game = next((item for item in self.games if item.appid == str(appid)), None)
+        if not game:
+            QMessageBox.information(self, "Select a game", "Scan your Steam library and select a game.")
+            return
+        title = self.logo_name_input.text().strip() or game.name
+        self.logo_preview_svg = game_logos.generate_svg(
+            title,
+            style=self.logo_style_combo.currentText(),
+            palette=self.logo_palette_combo.currentText(),
+            emblem=self.logo_emblem_combo.currentText(),
+            subtitle=self.logo_subtitle_input.text().strip(),
+        )
+        pixmap = svg_pixmap(self.logo_preview_svg, 1500, 500)
+        self.logo_preview.setPixmap(pixmap.scaled(self.logo_preview.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        self.logo_status.setText("Preview generated locally. Save to game to show it on the library tile.")
+
+    def save_game_logo(self):
+        appid = self.logo_game_combo.currentData()
+        game = next((item for item in self.games if item.appid == str(appid)), None)
+        if not game:
+            QMessageBox.information(self, "Select a game", "Choose a game before saving a logo.")
+            return
+        if not self.logo_preview_svg:
+            self.generate_logo_preview()
+        if not self.logo_preview_svg:
+            return
+        try:
+            path = game_logos.save_logo(game.appid, self.logo_preview_svg)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Logo save failed", str(exc))
+            return
+        tile = self.game_tiles.get(game.appid)
+        if tile:
+            tile.set_logo(str(path))
+        self.logo_status.setText(f"Saved {path}. The custom wordmark now appears on {game.name}'s library tile.")
+
+    def import_game_logo(self):
+        appid = self.logo_game_combo.currentData()
+        game = next((item for item in self.games if item.appid == str(appid)), None)
+        if not game:
+            QMessageBox.information(self, "Select a game", "Choose a game before importing a logo.")
+            return
+        path, _ = QFileDialog.getOpenFileName(self, "Import game SVG logo", str(Path.home()), "SVG logos (*.svg)")
+        if not path:
+            return
+        try:
+            source = Path(path).read_text(encoding="utf-8")
+            if not QSvgRenderer(QByteArray(source.encode("utf-8"))).isValid():
+                raise ValueError("The selected file is not a valid SVG image.")
+            saved = game_logos.save_logo(game.appid, source)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Import failed", str(exc))
+            return
+        self.logo_preview_svg = source
+        pixmap = svg_pixmap(source, 1500, 500)
+        self.logo_preview.setPixmap(pixmap.scaled(self.logo_preview.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        tile = self.game_tiles.get(game.appid)
+        if tile:
+            tile.set_logo(str(saved))
+        self.logo_status.setText(f"Imported and assigned SVG logo to {game.name}.")
+
+    def export_game_logo_svg(self):
+        if not self.logo_preview_svg:
+            self.generate_logo_preview()
+        if not self.logo_preview_svg:
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Export game logo as SVG", str(Path.home() / "game-logo.svg"), "SVG files (*.svg)")
+        if not path:
+            return
+        try:
+            Path(path).write_text(self.logo_preview_svg, encoding="utf-8")
+            self.logo_status.setText(f"Exported SVG: {path}")
+        except OSError as exc:
+            QMessageBox.warning(self, "Export failed", str(exc))
+
+    def export_game_logo_png(self):
+        if not self.logo_preview_svg:
+            self.generate_logo_preview()
+        if not self.logo_preview_svg:
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Export game logo as PNG", str(Path.home() / "game-logo.png"), "PNG images (*.png)")
+        if not path:
+            return
+        pixmap = svg_pixmap(self.logo_preview_svg, 2400, 800)
+        if pixmap.isNull() or not pixmap.save(path, "PNG"):
+            QMessageBox.warning(self, "PNG export failed", "Qt could not render the current SVG logo.")
+            return
+        self.logo_status.setText(f"Exported transparent PNG: {path}")
+
+    # ---------- Local play-session monitor ----------
+    def poll_game_sessions(self):
+        detected = game_sessions.detect_running_game(self.games)
+        if detected:
+            game = detected["game"]
+            appid = str(game.appid)
+            if self.active_session_id is None or self.active_session_appid != appid:
+                if self.active_session_id is not None:
+                    self.finish_active_session()
+                self.active_session_id, self.active_session_baseline = game_sessions.start_session(
+                    game, detected.get("pids", [])
+                )
+                self.active_session_appid = appid
+                self.active_session_game = game.name
+                self.active_session_started = time.time()
+                self.session_auto_power_changed = False
+                self._session_restore_checked = False
+                if getattr(self, "hardware_auto_game_check", None) and self.hardware_auto_game_check.isChecked():
+                    target = self.preferences.get("gaming_power_profile", "")
+                    previous = hardware_profiles.current_profile()
+                    if target and previous and previous != target:
+                        ok, message = hardware_profiles.apply_profile(target, automatic=True)
+                        self.session_auto_power_changed = bool(ok)
+                        if hasattr(self, "hardware_action_status"):
+                            self.hardware_action_status.setText(message)
+                self.refresh_session_history()
+            else:
+                elapsed = game_sessions.update_session(self.active_session_id, detected.get("pids", []))
+                self.active_session_started = time.time() - elapsed
+            self._update_session_live_labels(detected.get("detected_by", "Steam process match"))
+            return
+
+        if self.active_session_id is not None:
+            self.finish_active_session()
+        elif not self._session_restore_checked:
+            self._session_restore_checked = True
+            # Recover only a profile changed automatically by a previous Cockpit run.
+            hardware_profiles.restore_previous(automatic_only=True)
+        self._update_session_live_labels("No game process matched an installed Steam title.")
+
+    def _update_session_live_labels(self, reason: str):
+        if self.active_session_id is not None:
+            elapsed = max(0, time.time() - self.active_session_started)
+            title = self.active_session_game or "Game session active"
+            detail = f"Steam AppID {self.active_session_appid} · {format_duration(elapsed)} · process match confirmed"
+            capture = (
+                "FPS capture: MangoHud CSV is imported when the game exits."
+                if shutil.which("mangohud") else
+                "FPS capture unavailable: install MangoHud and enable it in Launch Composer."
+            )
+            if hasattr(self, "session_active_title"):
+                self.session_active_title.setText(title)
+                self.session_active_detail.setText(detail)
+                self.session_capture_detail.setText(capture)
+            if hasattr(self, "overview_session_status"):
+                self.overview_session_status.setText(f"Playing {title} · {format_duration(elapsed)} elapsed. {capture}")
+            if hasattr(self, "side_game_status"):
+                self.side_game_status.setText(f"◉  PLAYING  ·  {title}")
+        else:
+            if hasattr(self, "session_active_title"):
+                self.session_active_title.setText("No compatible game detected")
+                self.session_active_detail.setText(reason)
+                self.session_capture_detail.setText("FPS / frametime capture starts only when a compatible game is detected and MangoHud is configured.")
+            if hasattr(self, "overview_session_status"):
+                self.overview_session_status.setText(
+                    "Waiting for a running process that matches an installed Steam game. "
+                    "FPS metrics are collected only when MangoHud logging is configured."
+                )
+            if hasattr(self, "side_game_status"):
+                self.side_game_status.setText("◉  No game session active")
+
+    def finish_active_session(self):
+        if self.active_session_id is None:
+            return
+        saved = game_sessions.finish_session(
+            self.active_session_id,
+            self.active_session_baseline,
+        )
+        if self.session_auto_power_changed:
+            ok, message = hardware_profiles.restore_previous(automatic_only=True)
+            if hasattr(self, "hardware_action_status"):
+                self.hardware_action_status.setText(message)
+            self.refresh_hardware_status()
+        self.active_session_id = None
+        self.active_session_appid = None
+        self.active_session_game = None
+        self.active_session_started = 0.0
+        self.active_session_baseline = set()
+        self.session_auto_power_changed = False
+        self.refresh_session_history()
+        self.refresh_performance_history()
+        if saved and hasattr(self, "overview_session_status"):
+            self.overview_session_status.setText(
+                f"Last session: {saved['game_name']} · {format_duration(saved['duration_seconds'])} · {saved['capture_status']}"
+            )
+
+    def refresh_session_history(self):
+        table = getattr(self, "session_table", None)
+        if table is None:
+            return
+        table.setRowCount(0)
+        for session in game_sessions.list_sessions(100):
+            row = table.rowCount()
+            table.insertRow(row)
+            started = time.strftime("%b %d %H:%M", time.localtime(session["started_at"]))
+            values = [
+                session["game_name"],
+                started,
+                format_duration(session.get("duration_seconds")),
+                self._format_metric(session.get("avg_fps")),
+                self._format_metric(session.get("one_percent_low")),
+                self._format_metric(session.get("avg_frametime_ms"), " ms"),
+                self._format_metric(session.get("max_gpu_temp"), " °C"),
+                session.get("capture_status", ""),
+            ]
+            for column, value in enumerate(values):
+                item = QTableWidgetItem(str(value))
+                if column == 7 and "captured" not in str(value).lower():
+                    item.setForeground(QColor("#d7ad78"))
+                table.setItem(row, column, item)
+
+    @staticmethod
+    def _format_metric(value, suffix: str = "") -> str:
+        return f"{float(value):.1f}{suffix}" if isinstance(value, (int, float)) else "—"
+
+    # ---------- Hardware profile actions ----------
+    def save_hardware_preferences(self, *_):
+        if hasattr(self, "hardware_gaming_combo"):
+            self.preferences["gaming_power_profile"] = self.hardware_gaming_combo.currentText()
+            self.preferences["quiet_power_profile"] = self.hardware_quiet_combo.currentText()
+            self.preferences["auto_power_on_game"] = self.hardware_auto_game_check.isChecked()
+            self.save_preferences()
+
+    def refresh_hardware_status(self):
+        if not hasattr(self, "hardware_current_label"):
+            return
+        state = hardware_profiles.inspect()
+        if state["supported"]:
+            self.hardware_current_label.setText(state["current"].replace("-", " ").title())
+            self.hardware_detail_label.setText(
+                "Available on this device: " + ", ".join(state["available"]) +
+                ". Changes are reversible and are never applied without a button press or your opt-in game-session setting."
+            )
+            self.hardware_gaming_combo.setEnabled(True)
+            self.hardware_quiet_combo.setEnabled(True)
+            self.hardware_auto_game_check.setEnabled(True)
+        else:
+            self.hardware_current_label.setText("Power profiles unavailable")
+            self.hardware_detail_label.setText(state["message"] + " Install / enable power-profiles-daemon to use this feature.")
+            self.hardware_gaming_combo.setEnabled(False)
+            self.hardware_quiet_combo.setEnabled(False)
+            self.hardware_auto_game_check.setEnabled(False)
+
+    def apply_hardware_profile(self, kind: str):
+        combo = self.hardware_gaming_combo if kind == "gaming" else self.hardware_quiet_combo
+        target = combo.currentText()
+        if not target:
+            return
+        ok, message = hardware_profiles.apply_profile(target)
+        self.hardware_action_status.setText(message)
+        self.refresh_hardware_status()
+        if not ok:
+            QMessageBox.warning(self, "Power profile unchanged", message)
+
+    def restore_hardware_profile(self):
+        ok, message = hardware_profiles.restore_previous()
+        self.hardware_action_status.setText(message)
+        self.refresh_hardware_status()
+        if not ok:
+            QMessageBox.information(self, "Nothing restored", message)
+
+    # ---------- GPU driver checks ----------
+    def start_driver_scan(self):
+        if self.driver_worker and self.driver_worker.isRunning():
+            return
+        self.driver_check_btn.setEnabled(False)
+        self.driver_check_btn.setText("Checking graphics packages…")
+        self.driver_status_label.setText("Detecting NVIDIA / AMD PCI devices and checking repository package versions…")
+        self.driver_worker = DriverScanWorker()
+        self.driver_worker.completed.connect(self.driver_scan_finished)
+        self.driver_worker.failed.connect(self.driver_scan_failed)
+        self.driver_worker.start()
+
+    def driver_scan_finished(self, result: dict):
+        self.driver_result = result
+        self.driver_check_btn.setEnabled(True)
+        self.driver_check_btn.setText("Check drivers again")
+        self.driver_table.setRowCount(0)
+        devices = result.get("devices", [])
+        if not devices:
+            self.driver_status_label.setText("No NVIDIA or AMD PCI graphics device was detected. Intel-only graphics are not currently included in this checker.")
+        else:
+            current_count = sum(1 for device in devices if device["status"] == "current")
+            update_count = sum(1 for device in devices if device["status"] == "update")
+            self.driver_status_label.setText(
+                f"Detected {len(devices)} NVIDIA / AMD GPU(s) · {current_count} up to date · {update_count} with updates"
+            )
+        for device in devices:
+            row = self.driver_table.rowCount()
+            self.driver_table.insertRow(row)
+            if device["status"] == "current":
+                status = "✓ CURRENT"
+                color = QColor("#70e0b2")
+            elif device["status"] == "update":
+                status = "↑ UPDATE AVAILABLE"
+                color = QColor("#ffbf79")
+            else:
+                status = "⚠ STATUS UNKNOWN"
+                color = QColor("#e0bd83")
+            updates = ", ".join(
+                f"{name} ({version})" for name, version in device.get("updates", {}).items()
+            ) or "No pending package updates"
+            values = [device["name"], device["pci_id"], device["kernel_driver"], status, updates]
+            for column, value in enumerate(values):
+                item = QTableWidgetItem(str(value))
+                if column == 3:
+                    item.setForeground(color)
+                self.driver_table.setItem(row, column, item)
+        source = result.get("source", "unknown")
+        fresh = bool(result.get("fresh"))
+        checked = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(result.get("checked_at", time.time())))
+        note = f"Checked {checked} · source: {source} · " + (
+            "fresh isolated package check." if fresh else result.get("error", "package result may be stale.")
+        )
+        self.driver_checked_label.setText(note)
+        self.driver_update_btn.setEnabled(any(device.get("updates") for device in devices))
+
+    def driver_scan_failed(self, message: str):
+        self.driver_check_btn.setEnabled(True)
+        self.driver_check_btn.setText("Retry driver check")
+        self.driver_status_label.setText("Driver scan failed: " + message)
+
+    def open_driver_update_terminal(self):
+        if not self.driver_result or not any(
+            item.get("updates") for item in self.driver_result.get("devices", [])
+        ):
+            return
+        ok, message = system_tools.open_terminal_command(
+            ["sudo", "pacman", "-Syu"],
+            "Review full system and graphics driver update",
+        )
+        if not ok:
+            QMessageBox.warning(self, "Could not open update terminal", message)
+        else:
+            QMessageBox.information(self, "Update terminal opened", message)
+
     # ---------- system health / repair / optimization ----------
     def run_health_scan(self):
         if getattr(self, "health_worker", None) and self.health_worker.isRunning():
