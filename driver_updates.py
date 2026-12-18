@@ -13,7 +13,7 @@ NVIDIA_PACKAGES = {
 }
 AMD_PACKAGES = {
     "mesa", "lib32-mesa", "vulkan-radeon", "lib32-vulkan-radeon",
-    "amdvlk", "lib32-amdvlk", "linux-firmware-amdgpu", "rocm-opencl-runtime",
+    "amdvlk", "lib32-amdvlk", "linux-firmware", "linux-firmware-amdgpu", "rocm-opencl-runtime",
     "lib32-vulkan-mesa-layers",
 }
 
@@ -80,6 +80,18 @@ def installed_packages() -> dict[str, str]:
     return packages
 
 
+def _amd_kernel_package(name: str) -> bool:
+    lower = name.lower()
+    known = {"linux", "linux-lts", "linux-zen", "linux-hardened", "linux-cachyos", "linux-cachyos-rc"}
+    if lower in known:
+        return True
+    return (
+        lower.startswith("linux-cachyos-")
+        and "nvidia" not in lower
+        and not lower.endswith(("-headers", "-debug"))
+    )
+
+
 def _driver_package(name: str, vendor: str) -> bool:
     lower = name.lower()
     if vendor == "NVIDIA":
@@ -89,7 +101,7 @@ def _driver_package(name: str, vendor: str) -> bool:
             or lower.startswith("linux-cachyos-nvidia")
             or lower.startswith("lib32-nvidia")
         )
-    return lower in AMD_PACKAGES
+    return lower in AMD_PACKAGES or _amd_kernel_package(lower)
 
 
 def pending_updates() -> dict[str, Any]:
@@ -141,9 +153,12 @@ def check_driver_updates() -> dict[str, Any]:
         elif relevant_updates:
             status = "update"
             detail = f"{len(relevant_updates)} graphics package update(s) available."
+        elif vendor == "AMD" and not any(_amd_kernel_package(name) for name in candidates):
+            status = "unknown"
+            detail = "AMD userspace packages were found, but no supported installed kernel package was identified for the in-kernel amdgpu driver."
         elif pending["fresh"] and candidates:
             status = "current"
-            detail = "No updates for detected graphics packages in the fresh package check."
+            detail = "No updates for the detected graphics stack packages in the fresh package check."
         elif candidates:
             status = "unknown"
             detail = "Installed graphics packages found, but the package check was not fresh."
