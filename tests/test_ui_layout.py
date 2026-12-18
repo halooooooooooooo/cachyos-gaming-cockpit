@@ -77,6 +77,9 @@ class UiLayoutRegressionTests(unittest.TestCase):
         self.assertIn('tabs.addTab(self._make_driver_page(), "GPU drivers")', page)
         self.assertIn('tabs.addTab(clamav_tab, "ClamAV")', page)
         self.assertIn("self.clamav_scan_btn.clicked.connect(self.start_clamav_scan)", page)
+        refresh = method_source("refresh_clamav_status")
+        self.assertIn("self.clamav_last_result", refresh)
+        self.assertIn("self.clamav_status.setText(message)", refresh)
         self.assertIn("self.full_system_check", page)
 
     def test_optimization_is_explicit_and_per_game(self):
